@@ -11,6 +11,7 @@ import CropScreen from "./screens/CropScreen";
 import HomeScreen from "./screens/HomeScreen";
 import PdfScreen from "./screens/PdfScreen";
 import ReviewScreen from "./screens/ReviewScreen";
+import ScanSetupScreen from "./screens/ScanSetupScreen";
 import type { RootStackParamList } from "./types";
 import { colors } from "./ui/theme";
 
@@ -50,6 +51,7 @@ export default function App() {
               contentStyle: { backgroundColor: colors.background },
             }}>
               <Stack.Screen name="Home" component={HomeScreen} />
+              <Stack.Screen name="ScanSetup" component={ScanSetupScreen} />
               <Stack.Screen name="Camera" component={CameraScreen} />
               <Stack.Screen name="Crop" component={CropScreen} />
               <Stack.Screen name="Review" component={ReviewScreen} />

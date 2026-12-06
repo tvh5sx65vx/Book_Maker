@@ -27,6 +27,8 @@ export type ScanPage = {
 export type ScanSummary = {
   id: string;
   title: string;
+  author: string;
+  description: string;
   createdAt: string;
   updatedAt: string;
   pageCount: number;
@@ -36,8 +38,9 @@ export type ScanSummary = {
 
 export type RootStackParamList = {
   Home: undefined;
+  ScanSetup: { scanId: string };
   Camera: { scanId: string };
-  Crop: { scanId: string; imageUri: string; pageId?: string; queueUris?: string[] };
+  Crop: { scanId: string; imageUri: string; pageId?: string; queueUris?: string[]; autoCrop?: boolean };
   Review: { scanId: string };
   Pdf: { scanId: string };
 };

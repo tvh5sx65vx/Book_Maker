@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,9 +16,9 @@ import { colors, common } from "../ui/theme";
 type Props = NativeStackScreenProps<RootStackParamList, "Crop">;
 
 export default function CropScreen({ navigation, route }: Props) {
-  const { scanId, imageUri, pageId, queueUris = [] } = route.params;
+  const { scanId, imageUri, pageId, queueUris = [], autoCrop = false } = route.params;
   const { pages, addPage, updatePage } = useScanStore();
-  const processor = useScanProcessor();
+  const { detect: detectPage, process } = useScanProcessor();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const existing = pages.find((page) => page.id === pageId);
   const [workingUri, setWorkingUri] = useState(imageUri);
@@ -30,6 +30,8 @@ export default function CropScreen({ navigation, route }: Props) {
   const [rotating, setRotating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const saveInProgress = useRef(false);
+  const autoCropStarted = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -59,7 +61,7 @@ export default function CropScreen({ navigation, route }: Props) {
     setDetecting(true);
     setMessage("");
     try {
-      setCorners(await processor.detect(workingUri));
+      setCorners(await detectPage(workingUri));
       setRatio("Free");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Automatic page detection failed.");
@@ -89,8 +91,9 @@ export default function CropScreen({ navigation, route }: Props) {
     }
   };
 
-  const confirm = async () => {
-    if (saving || rotating) return;
+  const savePage = useCallback(async (pageCorners: PageCorners) => {
+    if (saveInProgress.current || rotating) return;
+    saveInProgress.current = true;
     setSaving(true);
     setMessage("");
     try {
@@ -98,12 +101,12 @@ export default function CropScreen({ navigation, route }: Props) {
       const mode = current?.mode ?? "blackwhite";
       const intensity = current?.intensity ?? 58;
       const rotation = sourceRotated ? 0 : current?.rotation ?? 0;
-      const processedUri = await processor.process(scanId, workingUri, corners, mode, intensity, rotation);
+      const processedUri = await process(scanId, workingUri, pageCorners, mode, intensity, rotation);
       if (current) {
         const originalUri = sourceRotated
           ? await persistScanImage(scanId, workingUri)
           : current.originalUri;
-        await updatePage({ ...current, originalUri, corners, processedUri, rotation });
+        await updatePage({ ...current, originalUri, corners: pageCorners, processedUri, rotation });
       } else {
         const originalUri = await persistScanImage(scanId, workingUri);
         const page: ScanPage = {
@@ -115,22 +118,39 @@ export default function CropScreen({ navigation, route }: Props) {
           mode,
           intensity,
           rotation,
-          corners,
+          corners: pageCorners,
         };
         await addPage(page);
       }
       if (queueUris.length > 0) {
         navigation.replace("Crop", { scanId, imageUri: queueUris[0], queueUris: queueUris.slice(1) });
-      } else if (pageId) {
-        navigation.goBack();
       } else {
         navigation.goBack();
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "The page could not be saved.");
     } finally {
+      saveInProgress.current = false;
       setSaving(false);
+      setDetecting(false);
     }
+  }, [addPage, existing, navigation, process, queueUris, rotating, scanId, sourceRotated, updatePage, workingUri, pages]);
+
+  useEffect(() => {
+    if (!autoCrop || !dimensions || autoCropStarted.current) return;
+    autoCropStarted.current = true;
+    setDetecting(true);
+    void detectPage(workingUri).then((detected) => {
+      setCorners(detected);
+      return savePage(detected);
+    }).catch((error: unknown) => {
+      setMessage(error instanceof Error ? `Automatic crop needs a quick review: ${error.message}` : "Automatic crop needs a quick review.");
+      setDetecting(false);
+    });
+  }, [autoCrop, detectPage, dimensions, savePage, workingUri]);
+
+  const confirm = () => {
+    if (!saving && !rotating) void savePage(corners);
   };
 
   const cancel = () => {
@@ -189,7 +209,7 @@ export default function CropScreen({ navigation, route }: Props) {
           <Pressable accessibilityRole="button" onPress={cancel} disabled={saving || rotating} style={styles.retake}>
             <Ionicons name="camera-reverse-outline" size={17} color={colors.forest} /><Text style={styles.retakeText}>Retake</Text>
           </Pressable>
-          <ActionButton title={pageId ? "Apply crop" : "Use this page"} icon="checkmark" loading={saving} disabled={rotating} onPress={() => void confirm()} style={styles.confirm} />
+          <ActionButton title={pageId ? "Apply crop" : "Use this page"} icon="checkmark" loading={saving || detecting} disabled={rotating} onPress={confirm} style={styles.confirm} />
         </View>
       </ScrollView>
     </Screen>

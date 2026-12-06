@@ -15,10 +15,11 @@ const config: ExpoConfig = {
     },
   },
   plugins: [
-    ["expo-camera", {
-      cameraPermission: "Folio uses your camera to scan pages.",
-      recordAudioAndroid: false,
-      barcodeScannerEnabled: false,
+    ["react-native-vision-camera", {
+      cameraPermissionText: "Folio uses your camera to scan pages.",
+      enableMicrophonePermission: false,
+      enableFrameProcessors: true,
+      enableCodeScanner: false,
     }],
     "expo-sqlite",
   ],

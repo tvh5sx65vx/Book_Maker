@@ -37,7 +37,7 @@ export default function HomeScreen({ navigation }: Props) {
     setStarting(true);
     try {
       const scanId = await startScan();
-      navigation.navigate("Camera", { scanId });
+      navigation.navigate("ScanSetup", { scanId });
     } catch (error) {
       Alert.alert("Couldn't start a scan", error instanceof Error ? error.message : "Local storage is unavailable.");
     } finally {
@@ -46,7 +46,7 @@ export default function HomeScreen({ navigation }: Props) {
   };
 
   const openScan = (scan: ScanSummary) => {
-    navigation.navigate(scan.pageCount ? "Review" : "Camera", { scanId: scan.id } as never);
+    navigation.navigate("ScanSetup", { scanId: scan.id });
   };
 
   const confirmDelete = (scan: ScanSummary) => {

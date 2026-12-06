@@ -95,7 +95,7 @@ export default function ReviewScreen({ navigation, route }: Props) {
 
   if (!selected) {
     return <Screen><View style={styles.empty}>
-      <IconButton icon="arrow-back" label="Back to scans" onPress={() => navigation.navigate("Home")} />
+      <IconButton icon="arrow-back" label="Back to book details" onPress={() => navigation.navigate("ScanSetup", { scanId })} />
       <View style={styles.emptyIcon}><Ionicons name="document-text-outline" size={27} color={colors.forest} /></View>
       <Text style={styles.emptyTitle}>No pages in this scan yet.</Text>
       <ActionButton title="Scan pages" icon="camera-outline" onPress={() => navigation.navigate("Camera", { scanId })} />
@@ -108,7 +108,7 @@ export default function ReviewScreen({ navigation, route }: Props) {
   return (
     <Screen>
       <View style={styles.top}>
-        <IconButton icon="arrow-back" label="Back to dashboard" onPress={() => navigation.navigate("Home")} />
+        <IconButton icon="arrow-back" label="Back to book details" onPress={() => navigation.navigate("ScanSetup", { scanId })} />
         <View style={styles.topTitle}><Text style={styles.topEyebrow}>PAGE REVIEW</Text><Text style={styles.topCount}>{String(currentIndex + 1).padStart(2, "0")} / {String(scanPages.length).padStart(2, "0")}</Text></View>
         <IconButton icon="add" label="Scan another page" onPress={() => navigation.navigate("Camera", { scanId })} />
       </View>

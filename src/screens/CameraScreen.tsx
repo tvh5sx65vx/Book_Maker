@@ -1,13 +1,15 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { Camera, useCameraDevice, useCameraPermission } from "react-native-vision-camera";
 import { StatusBar } from "expo-status-bar";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
-import { useIsFocused } from "@react-navigation/native";
+import Svg, { Polygon } from "react-native-svg";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useLivePageDetection } from "../hooks/useLivePageDetection";
 import { useScanStore } from "../context/ScanContext";
-import type { RootStackParamList } from "../types";
+import type { PageCorners, RootStackParamList } from "../types";
 import { IconButton, Screen } from "../ui/Primitives";
 import { colors } from "../ui/theme";
 
@@ -15,36 +17,54 @@ type Props = NativeStackScreenProps<RootStackParamList, "Camera">;
 
 export default function CameraScreen({ navigation, route }: Props) {
   const { scanId } = route.params;
-  const camera = useRef<CameraView>(null);
-  const focused = useIsFocused();
-  const [permission, requestPermission] = useCameraPermissions();
+  const camera = useRef<Camera>(null);
+  const isFocused = useIsFocused();
   const [facing, setFacing] = useState<"back" | "front">("back");
+  const device = useCameraDevice(facing);
+  const { hasPermission, requestPermission } = useCameraPermission();
+  const { pages } = useScanStore();
   const [taking, setTaking] = useState(false);
   const [selecting, setSelecting] = useState(false);
+  const [torch, setTorch] = useState(false);
+  const [autoScan, setAutoScan] = useState(false);
+  const [autoCapturing, setAutoCapturing] = useState(false);
+  const [detectedCorners, setDetectedCorners] = useState<PageCorners | null>(null);
   const [message, setMessage] = useState("");
-  const pages = useScanStore().pages.filter((page) => page.scanId === scanId);
+  const autoCaptureLock = useRef(false);
+  const scanPages = pages.filter((page) => page.scanId === scanId);
 
-  const capture = async () => {
-    if (!permission?.granted) {
-      const result = await requestPermission();
-      if (!result.granted) {
-        setMessage("Allow camera access in Android settings to scan a page.");
-        return;
-      }
-    }
-    if (!camera.current || taking) return;
+  useFocusEffect(useCallback(() => {
+    autoCaptureLock.current = false;
+    setAutoCapturing(false);
+  }, []));
+
+  const capture = useCallback(async (autoCrop = false) => {
+    if (!camera.current || taking || autoCaptureLock.current) return;
+    autoCaptureLock.current = true;
     setTaking(true);
+    setAutoScan(false);
+    setDetectedCorners(null);
     setMessage("");
     try {
-      const photo = await camera.current.takePictureAsync({ quality: 0.96, exif: false, skipProcessing: false });
-      if (!photo?.uri) throw new Error("The camera did not return a photo.");
-      navigation.navigate("Crop", { scanId, imageUri: photo.uri });
+      const photo = await camera.current.takePhoto({ flash: torch ? "on" : "off", enableShutterSound: true });
+      if (!photo.path) throw new Error("The camera did not save the photo.");
+      const imageUri = photo.path.startsWith("file://") ? photo.path : `file://${photo.path}`;
+      setAutoCapturing(autoCrop);
+      navigation.navigate("Crop", { scanId, imageUri, autoCrop });
     } catch (error) {
+      autoCaptureLock.current = false;
+      setAutoCapturing(false);
       setMessage(error instanceof Error ? error.message : "Could not capture this page.");
     } finally {
       setTaking(false);
     }
-  };
+  }, [navigation, scanId, taking, torch]);
+
+  const onDetection = useCallback((corners: PageCorners | null, stable: boolean) => {
+    setDetectedCorners(corners);
+    if (stable && autoScan && !autoCaptureLock.current) void capture(true);
+  }, [autoScan, capture]);
+  const frameProcessor = useLivePageDetection(autoScan && isFocused && hasPermission, onDetection);
 
   const pickImages = async () => {
     setSelecting(true);
@@ -70,70 +90,137 @@ export default function CameraScreen({ navigation, route }: Props) {
     }
   };
 
+  const toggleAutoScan = () => {
+    autoCaptureLock.current = false;
+    setDetectedCorners(null);
+    setAutoCapturing(false);
+    setMessage("");
+    setAutoScan((active) => !active);
+  };
+
+  const permissionContent = !hasPermission
+    ? <View style={styles.permission}>
+      <View style={styles.permissionIcon}><Ionicons name="camera-outline" size={29} color={colors.leaf} /></View>
+      <Text style={styles.permissionTitle}>Allow camera access</Text>
+      <Text style={styles.permissionBody}>Folio uses the camera to scan pages and find their edges on your device.</Text>
+      <Pressable onPress={() => void requestPermission()} style={styles.allowButton}>
+        <Text style={styles.allowText}>Allow camera</Text>
+        <Ionicons name="arrow-forward" size={17} color={colors.forest} />
+      </Pressable>
+    </View>
+    : !device
+      ? <View style={styles.permission}>
+        <View style={styles.permissionIcon}><Ionicons name="alert-circle-outline" size={27} color={colors.leaf} /></View>
+        <Text style={styles.permissionTitle}>Camera unavailable</Text>
+        <Text style={styles.permissionBody}>This device does not have a supported camera.</Text>
+      </View>
+      : <Camera
+        ref={camera}
+        style={StyleSheet.absoluteFill}
+        device={device}
+        isActive={isFocused}
+        photo
+        pixelFormat="rgb"
+        outputOrientation="preview"
+        androidPreviewViewType="texture-view"
+        torch={torch ? "on" : "off"}
+        frameProcessor={frameProcessor}
+      />;
+
   return (
     <Screen dark>
       <StatusBar style="light" />
       <View style={styles.screen}>
         <View style={styles.top}>
           <IconButton
-            icon="close"
-            label="Close camera"
-            onPress={() => navigation.navigate("Home")}
+            icon="arrow-back"
+            label="Back to book details"
+            onPress={() => navigation.navigate("ScanSetup", { scanId })}
             style={styles.topIcon}
             color="#FFFFFF"
           />
-          <View style={styles.counter}><Text style={styles.counterValue}>{String(pages.length + 1).padStart(2, "0")}</Text><Text style={styles.counterLabel}>PAGE</Text></View>
-          <IconButton
-            icon="images-outline"
-            label="Choose photos"
-            onPress={() => void pickImages()}
-            style={styles.topIcon}
-            color="#FFFFFF"
-          />
+          <View style={styles.counter}><Text style={styles.counterValue}>{String(scanPages.length + 1).padStart(2, "0")}</Text><Text style={styles.counterLabel}>PAGE</Text></View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Review captured pages"
+            onPress={() => navigation.navigate("Review", { scanId })}
+            style={styles.reviewButton}
+          >
+            <Ionicons name="albums-outline" size={16} color={colors.forest} />
+            <Text style={styles.reviewText}>Review</Text>
+            {scanPages.length > 0 && <View style={styles.reviewCount}><Text style={styles.reviewCountText}>{scanPages.length}</Text></View>}
+          </Pressable>
         </View>
 
         <View style={styles.cameraCard}>
-          {permission?.granted && focused
-            ? <CameraView ref={camera} style={StyleSheet.absoluteFill} facing={facing} active={focused} />
-            : <View style={styles.permission}>
-              <View style={styles.permissionIcon}><Ionicons name="camera-outline" size={29} color={colors.leaf} /></View>
-              <Text style={styles.permissionTitle}>Frame the page</Text>
-              <Text style={styles.permissionBody}>Use your camera or choose an existing image. You can adjust all four page corners next.</Text>
-              <Pressable onPress={() => void requestPermission()} style={styles.allowButton}>
-                <Text style={styles.allowText}>{permission?.granted ? "Opening camera…" : "Allow camera"}</Text>
-                <Ionicons name="arrow-forward" size={17} color={colors.forest} />
-              </Pressable>
-            </View>}
-          {permission?.granted && <View pointerEvents="none" style={styles.guides}>
+          {permissionContent}
+          {hasPermission && device && <View pointerEvents="none" style={styles.guides}>
             <View style={[styles.guideCorner, styles.guideTL]} />
             <View style={[styles.guideCorner, styles.guideTR]} />
             <View style={[styles.guideCorner, styles.guideBR]} />
             <View style={[styles.guideCorner, styles.guideBL]} />
-            <Text style={styles.guideLabel}>FIT THE WHOLE PAGE IN FRAME</Text>
+            {detectedCorners && autoScan && <Svg style={StyleSheet.absoluteFill} viewBox="0 0 1 1" preserveAspectRatio="none">
+              <Polygon
+                points={[
+                  `${detectedCorners.topLeft.x},${detectedCorners.topLeft.y}`,
+                  `${detectedCorners.topRight.x},${detectedCorners.topRight.y}`,
+                  `${detectedCorners.bottomRight.x},${detectedCorners.bottomRight.y}`,
+                  `${detectedCorners.bottomLeft.x},${detectedCorners.bottomLeft.y}`,
+                ].join(" ")}
+                fill="#A6D38A22"
+                stroke="#BFE8A4"
+                strokeWidth={0.006}
+              />
+            </Svg>}
+            <Text style={styles.guideLabel}>{autoScan ? "LOOKING FOR PAGE EDGES" : "FIT THE WHOLE PAGE IN FRAME"}</Text>
           </View>}
-          <View style={styles.liveTag}><View style={styles.liveDot} /><Text style={styles.liveText}>LIVE PREVIEW</Text></View>
+          {hasPermission && device && <View style={styles.cameraTools}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={torch ? "Turn flashlight off" : "Turn flashlight on"}
+              onPress={() => setTorch((value) => !value)}
+              style={[styles.cameraTool, torch && styles.cameraToolActive]}
+            >
+              <Ionicons name={torch ? "flash" : "flash-outline"} size={19} color="#FFFFFF" />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => setFacing((current) => current === "back" ? "front" : "back")} style={styles.cameraTool}>
+              <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
+            </Pressable>
+          </View>}
+          {autoCapturing && <View style={styles.detectedBanner}><ActivityIndicator size="small" color={colors.forest} /><Text style={styles.detectedText}>Page found · capturing…</Text></View>}
         </View>
 
         {message ? <View accessibilityRole="alert" style={styles.error}><Ionicons name="alert-circle-outline" size={17} color="#FFB7A9" /><Text style={styles.errorText}>{message}</Text></View> : null}
-        <Text style={styles.hint}>{pages.length ? `${pages.length} page${pages.length === 1 ? "" : "s"} captured · capture the next page` : "Keep the page flat, centered, and well lit."}</Text>
+        <Text style={styles.hint}>
+          {autoScan
+            ? detectedCorners ? "Page edges found · hold still to capture" : "Keep the whole page inside the frame"
+            : scanPages.length ? `${scanPages.length} page${scanPages.length === 1 ? "" : "s"} captured · capture the next page` : "Keep the page flat, centered, and well lit."}
+        </Text>
         <View style={styles.controls}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose photos" onPress={() => void pickImages()} style={styles.sideButton} disabled={selecting}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Choose photos" onPress={() => void pickImages()} style={styles.sideButton} disabled={selecting || taking}>
             {selecting ? <ActivityIndicator color={colors.leaf} /> : <Ionicons name="images-outline" size={22} color="#FFFFFF" />}
           </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Capture page"
-            disabled={!permission?.granted || taking}
+            disabled={!hasPermission || !device || taking || selecting}
             onPress={() => void capture()}
-            style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed, (!permission?.granted || taking) && styles.disabled]}
+            style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed, (!hasPermission || !device || taking) && styles.disabled]}
           >
             {taking ? <ActivityIndicator color={colors.forest} /> : <View style={styles.shutterInner} />}
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => setFacing((current) => current === "back" ? "front" : "back")} style={styles.sideButton}>
-            <Ionicons name="camera-reverse-outline" size={22} color="#FFFFFF" />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={autoScan ? "Stop automatic page capture" : "Automatically find and capture a page"}
+            accessibilityState={{ selected: autoScan }}
+            disabled={!hasPermission || !device || taking || selecting}
+            onPress={toggleAutoScan}
+            style={[styles.sideButton, autoScan && styles.autoActive]}
+          >
+            <Ionicons name={autoScan ? "scan" : "scan-outline"} size={22} color={autoScan ? colors.forest : "#FFFFFF"} />
           </Pressable>
         </View>
-        <Text style={styles.orderNote}>Each photo opens in crop review before it is added</Text>
+        <Text style={styles.orderNote}>{autoScan ? "Auto scan captures after the page edges stay steady" : "Each photo opens in crop review before it is added"}</Text>
       </View>
     </Screen>
   );
@@ -146,6 +233,10 @@ const styles = StyleSheet.create({
   counter: { alignItems: "center", flexDirection: "row", gap: 7 },
   counterValue: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
   counterLabel: { color: "#B8CCBE", fontSize: 9, letterSpacing: 1.1, fontWeight: "700" },
+  reviewButton: { height: 40, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, borderRadius: 13, backgroundColor: colors.leaf },
+  reviewText: { color: colors.forest, fontSize: 10, fontWeight: "800" },
+  reviewCount: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF" },
+  reviewCountText: { color: colors.forest, fontSize: 9, fontWeight: "800" },
   cameraCard: { flex: 1, overflow: "hidden", borderRadius: 28, marginTop: 9, backgroundColor: "#101A15", position: "relative", maxHeight: 640 },
   permission: { flex: 1, padding: 28, alignItems: "center", justifyContent: "center" },
   permissionIcon: { width: 61, height: 61, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF14", marginBottom: 17 },
@@ -160,12 +251,15 @@ const styles = StyleSheet.create({
   guideBR: { right: -1, bottom: -1, borderRightWidth: 3, borderBottomWidth: 3 },
   guideBL: { left: -1, bottom: -1, borderLeftWidth: 3, borderBottomWidth: 3 },
   guideLabel: { overflow: "hidden", color: "#FFFFFFE8", backgroundColor: "#14251BAB", paddingHorizontal: 11, paddingVertical: 7, borderRadius: 8, fontSize: 9, fontWeight: "700", letterSpacing: 1.1 },
-  liveTag: { position: "absolute", left: 15, top: 15, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: "#111A16B8", borderRadius: 10 },
-  liveDot: { width: 7, height: 7, borderRadius: 5, backgroundColor: "#A6D38A" },
-  liveText: { color: "#FFFFFF", fontSize: 8, letterSpacing: 1, fontWeight: "700" },
+  cameraTools: { position: "absolute", left: 14, right: 14, top: 14, flexDirection: "row", justifyContent: "space-between" },
+  cameraTool: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#111A16B8", borderWidth: 1, borderColor: "#FFFFFF30" },
+  cameraToolActive: { backgroundColor: "#C88D44" },
+  detectedBanner: { position: "absolute", alignSelf: "center", top: 15, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9, paddingHorizontal: 13, borderRadius: 13, backgroundColor: "#F4F4EFEE" },
+  detectedText: { color: colors.forest, fontSize: 10, fontWeight: "800" },
   hint: { color: "#D6E0D7", fontSize: 12, textAlign: "center", marginTop: 17 },
   controls: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 29, paddingTop: 20, paddingBottom: 14 },
   sideButton: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: "#FFFFFF16", borderWidth: 1, borderColor: "#FFFFFF20" },
+  autoActive: { backgroundColor: colors.leaf, borderColor: colors.leaf },
   shutter: { width: 76, height: 76, borderRadius: 40, borderWidth: 3, borderColor: "#FFFFFF", alignItems: "center", justifyContent: "center" },
   shutterPressed: { transform: [{ scale: 0.96 }] },
   shutterInner: { width: 60, height: 60, borderRadius: 32, backgroundColor: "#FFFFFF" },

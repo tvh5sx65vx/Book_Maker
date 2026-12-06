@@ -10,6 +10,7 @@ import {
   renameScan as renameScanRecord,
   saveScanPdf as saveScanPdfRecord,
   savePageOrder,
+  updateScanDetails as updateScanDetailsRecord,
   updatePage as updatePageRecord,
 } from "../db/database";
 import { removeLocalFile, removeScanDirectory } from "../services/localFiles";
@@ -28,6 +29,7 @@ type ScanContextValue = {
   reorderScanPages: (scanId: string, pages: ScanPage[]) => Promise<void>;
   deleteScan: (scanId: string) => Promise<void>;
   renameScan: (scanId: string, title: string) => Promise<void>;
+  updateScanDetails: (scanId: string, details: { title: string; author: string; description: string; coverUri: string | null }) => Promise<void>;
   savePdf: (scanId: string, uri: string) => Promise<void>;
 };
 
@@ -98,6 +100,17 @@ export function ScanProvider({ children }: React.PropsWithChildren) {
     await renameScanRecord(scanId, title, new Date().toISOString());
     await refreshScans();
   }, [refreshScans]);
+  const updateScanDetails = useCallback(async (
+    scanId: string,
+    details: { title: string; author: string; description: string; coverUri: string | null },
+  ) => {
+    const previousCover = scans.find((scan) => scan.id === scanId)?.coverUri;
+    await updateScanDetailsRecord(scanId, details);
+    await refreshScans();
+    if (previousCover && previousCover !== details.coverUri && previousCover.includes(`/scans/${scanId}/cover-`)) {
+      await removeLocalFile(previousCover);
+    }
+  }, [refreshScans, scans]);
   const savePdf = useCallback(async (scanId: string, uri: string) => {
     await saveScanPdfRecord(scanId, uri);
     await refreshScans();
@@ -105,10 +118,10 @@ export function ScanProvider({ children }: React.PropsWithChildren) {
 
   const value = useMemo(() => ({
     scans, pages, activeScanId, refreshScans, startScan, loadScan, addPage,
-    updatePage, removePage, reorderScanPages, deleteScan, renameScan, savePdf,
+    updatePage, removePage, reorderScanPages, deleteScan, renameScan, updateScanDetails, savePdf,
   }), [
     scans, pages, activeScanId, refreshScans, startScan, loadScan, addPage,
-    updatePage, removePage, reorderScanPages, deleteScan, renameScan, savePdf,
+    updatePage, removePage, reorderScanPages, deleteScan, renameScan, updateScanDetails, savePdf,
   ]);
   return <ScanContext.Provider value={value}>{children}</ScanContext.Provider>;
 }
