@@ -64,7 +64,8 @@ export default function CameraScreen({ navigation, route }: Props) {
     setDetectedCorners(corners);
     if (stable && autoScan && !autoCaptureLock.current) void capture(true);
   }, [autoScan, capture]);
-  const frameProcessor = useLivePageDetection(autoScan && isFocused && hasPermission, onDetection);
+  const detectionEnabled = autoScan && isFocused && hasPermission;
+  const frameProcessor = useLivePageDetection(detectionEnabled, onDetection);
 
   const pickImages = async () => {
     setSelecting(true);
@@ -124,7 +125,7 @@ export default function CameraScreen({ navigation, route }: Props) {
         outputOrientation="preview"
         androidPreviewViewType="texture-view"
         torch={torch ? "on" : "off"}
-        frameProcessor={frameProcessor}
+        frameProcessor={detectionEnabled ? frameProcessor : undefined}
       />;
 
   return (
