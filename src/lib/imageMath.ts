@@ -45,6 +45,23 @@ export function adaptiveThreshold(
   return output;
 }
 
+export function blendThreshold(
+  original: Uint8ClampedArray,
+  binary: Uint8ClampedArray,
+  intensity: number,
+): Uint8ClampedArray {
+  const strength = Math.max(0, Math.min(1, intensity / 100));
+  const output = new Uint8ClampedArray(original.length);
+  for (let i = 0; i < original.length; i += 4) {
+    const gray = 0.299 * original[i] + 0.587 * original[i + 1] + 0.114 * original[i + 2];
+    for (let channel = 0; channel < 3; channel++) {
+      output[i + channel] = gray + (binary[i + channel] - gray) * strength;
+    }
+    output[i + 3] = original[i + 3];
+  }
+  return output;
+}
+
 export function detectDocumentBounds(pixels: Uint8ClampedArray, width: number, height: number): CropBounds {
   let minX = width;
   let minY = height;

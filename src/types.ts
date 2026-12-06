@@ -9,5 +9,6 @@ export type ScanPage = {
   progress: number;
   rotation: number;
   crop: { top: number; right: number; bottom: number; left: number };
+  intensity: number;
   error?: string;
 };

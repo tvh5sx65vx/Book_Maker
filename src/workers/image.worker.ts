@@ -1,4 +1,4 @@
-import { adaptiveThreshold, detectDocumentBounds, detectDocumentCorners } from "../lib/imageMath";
+import { adaptiveThreshold, blendThreshold, detectDocumentBounds, detectDocumentCorners } from "../lib/imageMath";
 import type { ScanMode } from "../types";
 
 type Request = {
@@ -6,11 +6,12 @@ type Request = {
   mode: ScanMode;
   crop: { top: number; right: number; bottom: number; left: number };
   rotation: number;
+  intensity: number;
 };
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   try {
-    const { source, mode, crop, rotation } = event.data;
+    const { source, mode, crop, rotation, intensity } = event.data;
     const bitmap = await createImageBitmap(source);
     try {
       const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
@@ -82,7 +83,8 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       context.drawImage(croppedSource, -cropWidth / 2, -cropHeight / 2);
       const outputPixels = context.getImageData(0, 0, canvas.width, canvas.height);
       if (mode === "blackwhite") {
-        outputPixels.data.set(adaptiveThreshold(outputPixels.data, canvas.width, canvas.height));
+        const binary = adaptiveThreshold(outputPixels.data, canvas.width, canvas.height);
+        outputPixels.data.set(blendThreshold(outputPixels.data, binary, intensity));
       } else if (mode === "grayscale") {
         for (let i = 0; i < outputPixels.data.length; i += 4) {
           const gray = 0.299 * outputPixels.data[i] + 0.587 * outputPixels.data[i + 1] + 0.114 * outputPixels.data[i + 2];

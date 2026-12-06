@@ -4,7 +4,7 @@ import type { ScanPage } from "../src/types";
 
 const page = (id: string): ScanPage => ({
   id, original: `blob:${id}`, mode: "original", status: "ready", progress: 100,
-  rotation: 0, crop: { top: 0, right: 0, bottom: 0, left: 0 },
+  rotation: 0, crop: { top: 0, right: 0, bottom: 0, left: 0 }, intensity: 55,
 });
 
 describe("page editing utilities", () => {

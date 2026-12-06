@@ -82,8 +82,17 @@ h1,h2,p { margin-top: 0; }
 .step-indicator i { width: 30px; height: 1px; background: #dce1dc; }
 .scan-layout { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(285px,.8fr); gap: 17px; align-items: stretch; }
 .capture-column { border: 1px solid #e5e9e5; border-radius: 11px; overflow: hidden; background: #fff; }
-.camera-frame { position: relative; height: 408px; overflow: hidden; display: grid; place-items: center; background: #e7e9e4; }
-.camera-frame video { width: 100%; height: 100%; object-fit: cover; background: #222; }
+.camera-frame { position: relative; height: 408px; min-height: 0; overflow: hidden; display: grid; place-items: center; background: #171b19; }
+.camera-frame video,.camera-image { display: block; width: 100%; height: 100%; object-fit: contain; background: #171b19; }
+.crop-editor { position: relative; flex: 0 0 auto; max-width: 100%; max-height: 100%; overflow: hidden; touch-action: none; user-select: none; }
+.crop-editor > video,.crop-editor > img { display: block; width: 100%; height: 100%; object-fit: fill; }
+.crop-selection { position: absolute; border: 2px dashed #efffe7; box-shadow: 0 0 0 9999px #0e17128c; cursor: crosshair; }
+.crop-handle { position: absolute; width: 25px; height: 25px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: #57846a; box-shadow: 0 1px 5px #101b14aa; touch-action: none; }
+.handle-top-left { left: -12px; top: -12px; cursor: nwse-resize; }
+.handle-top-right { right: -12px; top: -12px; cursor: nesw-resize; }
+.handle-bottom-right { right: -12px; bottom: -12px; cursor: nwse-resize; }
+.handle-bottom-left { left: -12px; bottom: -12px; cursor: nesw-resize; }
+.crop-selection::before { content: "Inside the frame will be scanned"; position: absolute; left: 50%; top: 8px; transform: translateX(-50%); padding: 5px 8px; border-radius: 4px; background: #14251bc7; color: white; font-size: 9px; white-space: nowrap; pointer-events: none; }
 .camera-placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; background: radial-gradient(ellipse at 50% 40%,#f1f3ee,#e5e9e3 75%); color: #435149; text-align: center; }
 .camera-placeholder-icon { width: 55px; height: 55px; display: grid; place-items: center; border-radius: 17px 17px 17px 5px; background: #dce8d7; color: #537258; margin-bottom: 16px; }
 .camera-placeholder strong { font: 600 17px Manrope; letter-spacing: -.4px; }
@@ -98,6 +107,8 @@ h1,h2,p { margin-top: 0; }
 .camera-error { position: absolute; left: 14px; right: 58px; bottom: 14px; border-radius: 7px; padding: 10px 12px; background: #fff3ef; color: #944e44; font-size: 11px; line-height: 1.5; box-shadow: 0 2px 12px #29171212; }
 .capture-controls { min-height: 73px; padding: 10px 19px; display: flex; align-items: center; justify-content: space-between; }
 .capture-count { color: #78827c; font-size: 11px; }
+.capture-review-actions { display: flex; gap: 9px; }
+.capture-review-actions .button { min-height: 37px; }
 .icon-button { display: grid; place-items: center; width: 36px; height: 36px; background: transparent; color: #53665b; border: 1px solid #e7ebe6; border-radius: 8px; }
 .shutter { display: grid; place-items: center; width: 49px; height: 49px; border: 2px solid #4f765f; background: white; border-radius: 50%; }
 .shutter span { width: 35px; height: 35px; border-radius: 50%; background: #4a715a; transition: transform .12s; }.shutter:not(:disabled):active span { transform: scale(.87); }
@@ -138,6 +149,11 @@ h1,h2,p { margin-top: 0; }
 .select-wrap { position: relative; }.select-wrap select { width: 100%; height: 39px; appearance: none; padding: 0 33px 0 11px; border: 1px solid #e3e8e2; border-radius: 6px; background: #fbfcfa; color: #35443b; font-size: 11px; }
 .select-wrap svg { position: absolute; right: 11px; top: 12px; color: #7d8b81; pointer-events: none; }
 .control-hint { color: #89918c; font-size: 9px; line-height: 1.6; margin: 8px 0 18px; }
+.intensity-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 13px 0 2px; }
+.intensity-heading .control-label { margin: 0; }
+.intensity-heading > span { color: #547a5c; font-size: 10px; font-weight: 700; }
+.intensity-slider { display: block; width: 100%; height: 4px; margin: 12px 0 7px; accent-color: #568168; }
+.intensity-hint { margin: 4px 0 17px; }
 .crop-heading { display: flex; justify-content: space-between; align-items: baseline; }.crop-heading .control-label { margin: 0; }
 .reset-crop { font-size: 9px; }.crop-hint { margin: 5px 0 11px; }
 .crop-slider { display: grid; grid-template-columns: 49px 1fr 30px; align-items: center; gap: 8px; margin: 9px 0; color: #78837c; font-size: 9px; text-transform: capitalize; }
@@ -172,7 +188,7 @@ footer > span:last-child { display: flex; align-items: center; gap: 5px; }
   .art-chip { right: 2%; bottom: 43px; }.art-counter { left: 1%; top: 104px; }
   .feature-strip { position: static; grid-column: 1; margin-top: 13px; padding-top: 17px; gap: 10px; }.feature-strip > div { grid-template-columns: 31px 1fr; column-gap: 7px; }.feature-icon { width: 30px; height: 30px; border-radius: 8px; }.feature-strip strong { font-size: 9px; }.feature-strip small { font-size: 8px; }
   .workspace { padding: 29px 17px 45px; }.workspace-heading { align-items: center; }.workspace-heading h1 { font-size: 25px; }.workspace-heading p { max-width: 270px; line-height: 1.5; }.step-indicator { gap: 5px; }.step-indicator i { width: 15px; }
-  .scan-layout { grid-template-columns: 1fr; }.camera-frame { height: min(68vh,410px); min-height: 290px; }.pages-panel { min-height: 300px; }.thumbnail-list { max-height: 300px; }
+  .scan-layout { grid-template-columns: 1fr; }.camera-frame { height: auto; min-height: 230px; }.crop-editor { max-width: 100%; }.pages-panel { min-height: 300px; }.thumbnail-list { max-height: 300px; }
   .review-editor { grid-template-columns: 1fr; }.large-preview { height: 70vw; min-height: 280px; max-height: 460px; }.edit-controls { padding: 18px; }
   .export-page { padding: 30px 19px 50px; grid-template-columns: 1fr; gap: 15px; }.export-page > .back-link { margin-bottom: 0; }.export-heading { padding: 3px 0 7px; }.export-heading h1 { font-size: 42px; }
   footer { padding: 10px 18px; }footer > span:nth-child(2) { display: none; }

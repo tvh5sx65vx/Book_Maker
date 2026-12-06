@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Download, FileText, FlipHorizontal,
   ImagePlus, LoaderCircle, LockKeyhole, Plus, RotateCw, ScanLine, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
 import { createPdf } from "./lib/pdf";
+import { cropImage, type CropRect } from "./lib/cropImage";
 import { reorderPages, revokePageUrls, rotatePage } from "./lib/pages";
 import { processImage } from "./lib/imageProcessing";
 import type { ScanMode, ScanPage } from "./types";
@@ -17,6 +18,74 @@ const modeNames: Record<ScanMode, string> = {
 };
 const makeId = () => crypto.randomUUID();
 
+function CropOverlay({
+  crop,
+  onChange,
+  children,
+  label,
+  style,
+}: {
+  crop: CropRect;
+  onChange: (crop: CropRect) => void;
+  children: ReactNode;
+  label: string;
+  style?: CSSProperties;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const cornerRef = useRef<string | null>(null);
+  const minimum = 0.08;
+  const moveCorner = (event: PointerEvent<HTMLDivElement>) => {
+    const corner = cornerRef.current;
+    const bounds = containerRef.current?.getBoundingClientRect();
+    if (!corner || !bounds?.width || !bounds.height) return;
+    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+    const y = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
+    const next = { ...crop };
+    if (corner.includes("left")) next.left = Math.max(0, Math.min(x, 1 - crop.right - minimum));
+    if (corner.includes("right")) next.right = Math.max(0, Math.min(1 - x, 1 - crop.left - minimum));
+    if (corner.includes("top")) next.top = Math.max(0, Math.min(y, 1 - crop.bottom - minimum));
+    if (corner.includes("bottom")) next.bottom = Math.max(0, Math.min(1 - y, 1 - crop.top - minimum));
+    onChange(next);
+  };
+  return (
+    <div
+      className="crop-editor"
+      ref={containerRef}
+      style={style}
+      onPointerMove={moveCorner}
+      onPointerUp={() => { cornerRef.current = null; }}
+      onPointerCancel={() => { cornerRef.current = null; }}
+      onLostPointerCapture={() => { cornerRef.current = null; }}
+    >
+      {children}
+      <div
+        className="crop-selection"
+        style={{
+          left: `${crop.left * 100}%`,
+          top: `${crop.top * 100}%`,
+          width: `${(1 - crop.left - crop.right) * 100}%`,
+          height: `${(1 - crop.top - crop.bottom) * 100}%`,
+        }}
+        aria-label={label}
+      >
+        {(["top-left", "top-right", "bottom-right", "bottom-left"] as const).map((corner) => (
+          <button
+            type="button"
+            className={`crop-handle handle-${corner}`}
+            aria-label={`Move ${corner.replace("-", " ")} crop corner`}
+            key={corner}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              cornerRef.current = corner;
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>("home");
   const [pages, setPages] = useState<ScanPage[]>([]);
@@ -25,6 +94,11 @@ export default function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<"environment" | "user">("environment");
+  const [cameraAspect, setCameraAspect] = useState(4 / 3);
+  const [cameraStage, setCameraStage] = useState({ width: 640, height: 480 });
+  const [captureCrop, setCaptureCrop] = useState<CropRect>({ top: 0.06, right: 0.06, bottom: 0.06, left: 0.06 });
+  const [pendingCapture, setPendingCapture] = useState<{ blob: Blob; url: string } | null>(null);
+  const [captureBusy, setCaptureBusy] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfName, setPdfName] = useState("folio-scan.pdf");
@@ -38,8 +112,11 @@ export default function App() {
   const pagesRef = useRef(pages);
   const pdfUrlRef = useRef(pdfUrl);
   const processingRef = useRef(new Map<string, AbortController>());
+  const intensityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCaptureRef = useRef(pendingCapture);
   pagesRef.current = pages;
   pdfUrlRef.current = pdfUrl;
+  pendingCaptureRef.current = pendingCapture;
   const selected = pages.find((page) => page.id === selectedId) ?? pages[0] ?? null;
 
   const stopCamera = useCallback(() => {
@@ -54,11 +131,27 @@ export default function App() {
     processingRef.current.clear();
     pagesRef.current.forEach(revokePageUrls);
     if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
+    if (pendingCaptureRef.current) URL.revokeObjectURL(pendingCaptureRef.current.url);
+    if (intensityTimerRef.current) clearTimeout(intensityTimerRef.current);
   }, []);
 
   useEffect(() => {
     if (videoRef.current && streamRef.current) videoRef.current.srcObject = streamRef.current;
-  }, [cameraOn]);
+  }, [cameraOn, pendingCapture]);
+
+  useEffect(() => {
+    const frame = document.querySelector<HTMLElement>(".camera-frame");
+    if (!frame) return;
+    const updateSize = (width: number) => {
+      const maxHeight = Math.min(window.innerHeight * 0.62, 560);
+      const stageWidth = Math.max(1, Math.min(width, maxHeight * cameraAspect));
+      setCameraStage({ width: stageWidth, height: stageWidth / cameraAspect });
+    };
+    const observer = new ResizeObserver(([entry]) => updateSize(entry.contentRect.width));
+    observer.observe(frame);
+    updateSize(frame.clientWidth);
+    return () => observer.disconnect();
+  }, [cameraAspect, screen]);
 
   const setPage = (id: string, update: (page: ScanPage) => ScanPage) => {
     setPages((current) => current.map((page) => page.id === id ? update(page) : page));
@@ -77,7 +170,7 @@ export default function App() {
         if (!response.ok) throw new Error("Could not read the selected image.");
         return response.blob();
       });
-      const output = await processImage(source, nextMode, page.crop, page.rotation, (progress) => {
+      const output = await processImage(source, nextMode, page.crop, page.rotation, page.intensity, (progress) => {
         setPage(id, (item) => ({ ...item, progress }));
       }, controller.signal);
       const processed = URL.createObjectURL(output);
@@ -107,7 +200,7 @@ export default function App() {
     }
     if (screen === "home") clearScan();
     const incoming = images.map((file): ScanPage => ({
-      id: makeId(), original: URL.createObjectURL(file), mode: "blackwhite", status: "processing",
+      id: makeId(), original: URL.createObjectURL(file), mode: "blackwhite", intensity: 55, status: "processing",
       progress: 0, rotation: 0, crop: { top: 0, right: 0, bottom: 0, left: 0 },
     }));
     setPages((current) => [...current, ...incoming]);
@@ -131,6 +224,7 @@ export default function App() {
         video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
       streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
       setCameraOn(true);
     } catch (error) {
       setCameraError(error instanceof Error && error.name === "NotAllowedError"
@@ -162,14 +256,35 @@ export default function App() {
         setCameraError("The page could not be captured. Please try again.");
         return;
       }
+      setCaptureCrop({ top: 0.06, right: 0.06, bottom: 0.06, left: 0.06 });
+      setPendingCapture({ blob, url: URL.createObjectURL(blob) });
+    }, "image/jpeg", 0.94);
+  };
+
+  const discardCapture = () => {
+    if (pendingCapture) URL.revokeObjectURL(pendingCapture.url);
+    setPendingCapture(null);
+  };
+
+  const confirmCapture = async () => {
+    if (!pendingCapture || captureBusy) return;
+    setCaptureBusy(true);
+    try {
+      const cropped = await cropImage(pendingCapture.blob, captureCrop);
       const page: ScanPage = {
-        id: makeId(), original: URL.createObjectURL(blob), mode: "blackwhite", status: "processing",
-        progress: 0, rotation: 0, crop: { top: 0, right: 0, bottom: 0, left: 0 },
+        id: makeId(), original: URL.createObjectURL(cropped), mode: "blackwhite", intensity: 55,
+        status: "processing", progress: 0, rotation: 0, crop: { top: 0, right: 0, bottom: 0, left: 0 },
       };
+      URL.revokeObjectURL(pendingCapture.url);
+      setPendingCapture(null);
       setPages((current) => [...current, page]);
       setSelectedId(page.id);
       window.setTimeout(() => void processPage(page.id), 0);
-    }, "image/jpeg", 0.94);
+    } catch (error) {
+      setCameraError(error instanceof Error ? error.message : "Could not crop the captured page.");
+    } finally {
+      setCaptureBusy(false);
+    }
   };
 
   const removePage = (id: string) => {
@@ -219,6 +334,8 @@ export default function App() {
   };
 
   const clearScan = () => {
+    if (pendingCapture) URL.revokeObjectURL(pendingCapture.url);
+    setPendingCapture(null);
     processingRef.current.forEach((controller) => controller.abort());
     processingRef.current.clear();
     pagesRef.current.forEach(revokePageUrls);
@@ -230,12 +347,22 @@ export default function App() {
   };
   const beginNewScan = () => {
     clearScan();
+    setCaptureCrop({ top: 0.06, right: 0.06, bottom: 0.06, left: 0.06 });
     setScreen("capture");
     void startCamera();
   };
 
   const changeMode = (mode: ScanMode) => {
     if (selected) void processPage(selected.id, mode);
+  };
+  const changeIntensity = (intensity: number) => {
+    if (!selected) return;
+    setPage(selected.id, (page) => ({ ...page, intensity }));
+    if (intensityTimerRef.current) clearTimeout(intensityTimerRef.current);
+    intensityTimerRef.current = setTimeout(() => {
+      void processPage(selected.id);
+      intensityTimerRef.current = null;
+    }, 180);
   };
   const changeCrop = (side: keyof ScanPage["crop"], value: number) => {
     if (!selected) return;
@@ -251,7 +378,7 @@ export default function App() {
         </button>
         <div className="topbar-right">
           <span className="privacy-note"><LockKeyhole size={14} /> Your scans stay on this device</span>
-          {screen !== "home" && <button className="text-button" onClick={() => { stopCamera(); setScreen("home"); }}>Exit scan</button>}
+          {screen !== "home" && <button className="text-button" onClick={() => { stopCamera(); discardCapture(); setScreen("home"); }}>Exit scan</button>}
         </div>
       </header>
 
@@ -295,7 +422,7 @@ export default function App() {
           <section className="workspace">
             <div className="workspace-heading">
               <div>
-                <button className="back-link" onClick={() => { stopCamera(); setScreen("home"); }}><ArrowLeft size={15} /> All scans</button>
+                <button className="back-link" onClick={() => { stopCamera(); discardCapture(); setScreen("home"); }}><ArrowLeft size={15} /> All scans</button>
                 <h1>{screen === "capture" ? "Capture your pages" : "Review your scan"}</h1>
                 <p>{screen === "capture" ? "Add pages one at a time. We’ll keep them in order." : "Fine-tune every page before making your PDF."}</p>
               </div>
@@ -303,10 +430,22 @@ export default function App() {
             </div>
             <div className="scan-layout">
               <div className="capture-column">
-                <div className="camera-frame">
-                  {cameraOn
-                    ? <video ref={videoRef} autoPlay playsInline muted aria-label="Live camera preview" />
-                    : <div className="camera-placeholder">
+                <div className="camera-frame" style={{ height: cameraStage.height }}>
+                  {pendingCapture
+                    ? <CropOverlay crop={captureCrop} onChange={setCaptureCrop} label="Captured page crop"
+                      style={{ width: cameraStage.width, height: cameraStage.height }}>
+                      <img className="camera-image" src={pendingCapture.url} alt="Captured page preview" />
+                    </CropOverlay>
+                    : cameraOn
+                      ? <CropOverlay crop={captureCrop} onChange={setCaptureCrop} label="Live camera crop"
+                        style={{ width: cameraStage.width, height: cameraStage.height }}>
+                        <video ref={videoRef} autoPlay playsInline muted aria-label="Live camera preview"
+                          onLoadedMetadata={(event) => {
+                            const { videoWidth, videoHeight } = event.currentTarget;
+                            if (videoWidth && videoHeight) setCameraAspect(videoWidth / videoHeight);
+                          }} />
+                      </CropOverlay>
+                      : <div className="camera-placeholder">
                       <div className="camera-placeholder-icon"><ScanLine size={28} /></div>
                       <strong>{pages.length ? "Ready for the next page" : "Set up your camera"}</strong>
                       <span>Place a page in the frame and keep it steady</span>
@@ -315,20 +454,29 @@ export default function App() {
                         {cameraBusy ? "Connecting…" : cameraOn ? "Camera on" : "Turn on camera"}
                       </button>
                     </div>}
-                  {cameraOn && <div className="camera-guides"><span /><span /><span /><span /></div>}
                   {cameraError && <div className="camera-error" role="alert">{cameraError}</div>}
-                  {cameraOn && <div className="camera-label"><span className="live-dot" /> LIVE CAMERA</div>}
-                  <button className="camera-upload" onClick={() => fileInputRef.current?.click()} title="Upload images" aria-label="Upload images"><ImagePlus size={19} /></button>
+                  {cameraOn && !pendingCapture && <div className="camera-label"><span className="live-dot" /> LIVE CAMERA</div>}
+                  {!pendingCapture && <button className="camera-upload" onClick={() => fileInputRef.current?.click()} title="Upload images" aria-label="Upload images"><ImagePlus size={19} /></button>}
                 </div>
                 <div className="capture-controls">
-                  <span className="capture-count">{pages.length ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} captured` : "No pages yet"}</span>
-                  {cameraOn && <button className="icon-button flip-button" title="Switch camera" aria-label="Switch camera" onClick={() => {
+                  <span className="capture-count">{pendingCapture ? "Check the crop, then add this page" : pages.length ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} captured` : "No pages yet"}</span>
+                  {!pendingCapture && cameraOn && <button className="icon-button flip-button" title="Switch camera" aria-label="Switch camera" onClick={() => {
                     const facing = cameraFacing === "environment" ? "user" : "environment";
                     setCameraFacing(facing);
                     void startCamera(facing);
                   }}><FlipHorizontal size={18} /></button>}
-                  <button className="shutter" aria-label="Capture page" disabled={!cameraOn} onClick={capturePage}><span /></button>
-                  <button className="icon-button" title="Upload images" aria-label="Upload images" onClick={() => fileInputRef.current?.click()}><ImagePlus size={19} /></button>
+                  {pendingCapture
+                    ? <div className="capture-review-actions">
+                      <button className="button button-light compact" disabled={captureBusy} onClick={discardCapture}>Retake</button>
+                      <button className="button button-dark compact" disabled={captureBusy} onClick={() => void confirmCapture()}>
+                        {captureBusy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
+                        {captureBusy ? "Saving…" : "Use this page"}
+                      </button>
+                    </div>
+                    : <>
+                      <button className="shutter" aria-label="Capture page" disabled={!cameraOn} onClick={capturePage}><span /></button>
+                      <button className="icon-button" title="Upload images" aria-label="Upload images" onClick={() => fileInputRef.current?.click()}><ImagePlus size={19} /></button>
+                    </>}
                 </div>
               </div>
               <aside className="pages-panel">
@@ -385,6 +533,13 @@ export default function App() {
                   {Object.entries(modeNames).map(([value, name]) => <option value={value} key={value}>{name}</option>)}
                 </select><ChevronDown size={15} /></div>
                 <p className="control-hint">{selected.mode === "blackwhite" ? "Adaptive contrast brings out text while retaining fine detail." : selected.mode === "color" ? "Balances color and contrast for photos and illustrations." : selected.mode === "grayscale" ? "Soft tonal range keeps diagrams and handwriting clear." : "Keep the original image with no enhancement."}</p>
+                {selected.mode === "blackwhite" && <>
+                  <div className="intensity-heading"><label className="control-label" htmlFor="intensity-slider">Black & white intensity</label><span>{selected.intensity}%</span></div>
+                  <input id="intensity-slider" className="intensity-slider" aria-label="Black and white intensity" type="range"
+                    min="0" max="100" step="1" value={selected.intensity}
+                    onChange={(event) => changeIntensity(Number(event.target.value))} />
+                  <p className="control-hint intensity-hint">Lower values keep more natural gray detail. Higher values make text darker and paper cleaner.</p>
+                </>}
                 <div className="crop-heading"><span className="control-label">Fine-tune crop</span><button className="text-button reset-crop" onClick={() => { setPage(selected.id, (page) => ({ ...page, crop: { top: 0, right: 0, bottom: 0, left: 0 } })); window.setTimeout(() => void processPage(selected.id), 0); }}>Reset</button></div>
                 <p className="control-hint crop-hint">Trim extra edges. Drag each slider inward to crop that side.</p>
                 {(["top", "right", "bottom", "left"] as const).map((side) => <label className="crop-slider" key={side}><span>{side}</span>

@@ -1,11 +1,12 @@
 import type { ScanMode } from "../types";
-export { adaptiveThreshold, detectDocumentBounds, detectDocumentCorners } from "./imageMath";
+export { adaptiveThreshold, blendThreshold, detectDocumentBounds, detectDocumentCorners } from "./imageMath";
 
 export async function processImage(
   source: Blob,
   mode: ScanMode,
   crop: { top: number; right: number; bottom: number; left: number },
   rotation: number,
+  intensity: number,
   onProgress: (progress: number) => void,
   signal?: AbortSignal,
 ): Promise<Blob> {
@@ -58,7 +59,7 @@ export async function processImage(
         if (cleanup()) reject(new Error("Background image processing failed."));
       };
       try {
-        nextWorker.postMessage({ source, mode, crop, rotation });
+        nextWorker.postMessage({ source, mode, crop, rotation, intensity });
       } catch (error) {
         if (cleanup()) reject(error instanceof Error ? error : new Error("Could not send image to the worker."));
       }

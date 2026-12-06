@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adaptiveThreshold, detectDocumentBounds, detectDocumentCorners } from "../src/lib/imageProcessing";
+import { adaptiveThreshold, blendThreshold, detectDocumentBounds, detectDocumentCorners } from "../src/lib/imageProcessing";
 
 function rgba(width: number, height: number, color: [number, number, number]): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4);
@@ -18,6 +18,14 @@ describe("image processing utilities", () => {
     expect(result[center]).toBe(0);
     expect(result[0]).toBe(255);
     expect(result[3]).toBe(255);
+  });
+
+  it("uses intensity to blend the binary scan with original grayscale details", () => {
+    const original = new Uint8ClampedArray([100, 120, 140, 255]);
+    const threshold = new Uint8ClampedArray([0, 0, 0, 255]);
+    expect(blendThreshold(original, threshold, 0)[0]).toBe(116);
+    expect(blendThreshold(original, threshold, 100)[0]).toBe(0);
+    expect(blendThreshold(original, threshold, 50)[0]).toBe(58);
   });
 
   it("detects a contrasting document against an even background", () => {
