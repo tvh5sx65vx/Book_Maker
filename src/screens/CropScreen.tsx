@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { CornerCropper } from "../components/CornerCropper";
 import { useScanProcessor } from "../hooks/useScanProcessor";
 import { CROP_RATIOS, cornersForRatio, DEFAULT_CORNERS } from "../lib/corners";
@@ -20,22 +21,25 @@ export default function CropScreen({ navigation, route }: Props) {
   const processor = useScanProcessor();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const existing = pages.find((page) => page.id === pageId);
+  const [workingUri, setWorkingUri] = useState(imageUri);
+  const [sourceRotated, setSourceRotated] = useState(false);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [corners, setCorners] = useState<PageCorners>(existing?.corners ?? DEFAULT_CORNERS);
   const [ratio, setRatio] = useState("Free");
   const [detecting, setDetecting] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
     let active = true;
-    Image.getSize(imageUri, (imageWidth, imageHeight) => {
+    Image.getSize(workingUri, (imageWidth, imageHeight) => {
       if (active) setDimensions({ width: imageWidth, height: imageHeight });
     }, () => {
       if (active) setMessage("This image could not be opened. Please take the photo again.");
     });
     return () => { active = false; };
-  }, [imageUri]);
+  }, [workingUri]);
 
   const stage = useMemo(() => {
     if (!dimensions) return null;
@@ -55,7 +59,7 @@ export default function CropScreen({ navigation, route }: Props) {
     setDetecting(true);
     setMessage("");
     try {
-      setCorners(await processor.detect(imageUri));
+      setCorners(await processor.detect(workingUri));
       setRatio("Free");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Automatic page detection failed.");
@@ -64,20 +68,44 @@ export default function CropScreen({ navigation, route }: Props) {
     }
   };
 
+  const rotatePage = async () => {
+    if (rotating || saving) return;
+    setRotating(true);
+    setMessage("");
+    try {
+      const result = await manipulateAsync(workingUri, [{ rotate: 90 }], {
+        compress: 0.96,
+        format: SaveFormat.JPEG,
+      });
+      setWorkingUri(result.uri);
+      setDimensions({ width: result.width, height: result.height });
+      setSourceRotated(true);
+      setCorners(DEFAULT_CORNERS);
+      setRatio("Free");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The page could not be rotated.");
+    } finally {
+      setRotating(false);
+    }
+  };
+
   const confirm = async () => {
-    if (saving) return;
+    if (saving || rotating) return;
     setSaving(true);
     setMessage("");
     try {
       const current = existing;
       const mode = current?.mode ?? "blackwhite";
       const intensity = current?.intensity ?? 58;
-      const rotation = current?.rotation ?? 0;
-      const processedUri = await processor.process(scanId, imageUri, corners, mode, intensity, rotation);
+      const rotation = sourceRotated ? 0 : current?.rotation ?? 0;
+      const processedUri = await processor.process(scanId, workingUri, corners, mode, intensity, rotation);
       if (current) {
-        await updatePage({ ...current, corners, processedUri });
+        const originalUri = sourceRotated
+          ? await persistScanImage(scanId, workingUri)
+          : current.originalUri;
+        await updatePage({ ...current, originalUri, corners, processedUri, rotation });
       } else {
-        const originalUri = await persistScanImage(scanId, imageUri);
+        const originalUri = await persistScanImage(scanId, workingUri);
         const page: ScanPage = {
           id: Crypto.randomUUID(),
           scanId,
@@ -126,15 +154,21 @@ export default function CropScreen({ navigation, route }: Props) {
         <Text style={styles.subtitle}>Drag each handle to the edge of the page. Only the area inside is kept.</Text>
 
         <View style={styles.photoStage}>
-          <CornerCropper uri={imageUri} corners={corners} onChange={setCorners} width={stage.width} height={stage.height} />
+          <CornerCropper uri={workingUri} corners={corners} onChange={setCorners} width={stage.width} height={stage.height} />
         </View>
 
         <View style={styles.autoRow}>
           <View style={styles.autoCopy}><Ionicons name="scan-outline" size={16} color={colors.forestLight} /><Text style={styles.autoText}>Four movable corners · perspective corrected</Text></View>
-          <Pressable onPress={() => void detect()} disabled={detecting} style={styles.autoButton}>
-            {detecting ? <ActivityIndicator size="small" color={colors.forest} /> : <Ionicons name="sparkles-outline" size={15} color={colors.forest} />}
-            <Text style={styles.autoButtonText}>Auto</Text>
-          </Pressable>
+          <View style={styles.cropActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Rotate page clockwise" onPress={() => void rotatePage()} disabled={rotating || saving} style={styles.rotateButton}>
+              {rotating ? <ActivityIndicator size="small" color={colors.forest} /> : <Ionicons name="refresh-outline" size={15} color={colors.forest} />}
+              <Text style={styles.autoButtonText}>Rotate</Text>
+            </Pressable>
+            <Pressable onPress={() => void detect()} disabled={detecting || rotating || saving} style={styles.autoButton}>
+              {detecting ? <ActivityIndicator size="small" color={colors.forest} /> : <Ionicons name="sparkles-outline" size={15} color={colors.forest} />}
+              <Text style={styles.autoButtonText}>Auto</Text>
+            </Pressable>
+          </View>
         </View>
 
         <Text style={styles.ratioTitle}>CROP RATIO</Text>
@@ -152,10 +186,10 @@ export default function CropScreen({ navigation, route }: Props) {
 
         {message ? <View accessibilityRole="alert" style={styles.error}><Ionicons name="alert-circle-outline" size={17} color={colors.danger} /><Text style={styles.errorText}>{message}</Text></View> : null}
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" onPress={cancel} disabled={saving} style={styles.retake}>
+          <Pressable accessibilityRole="button" onPress={cancel} disabled={saving || rotating} style={styles.retake}>
             <Ionicons name="camera-reverse-outline" size={17} color={colors.forest} /><Text style={styles.retakeText}>Retake</Text>
           </Pressable>
-          <ActionButton title={pageId ? "Apply crop" : "Use this page"} icon="checkmark" loading={saving} onPress={() => void confirm()} style={styles.confirm} />
+          <ActionButton title={pageId ? "Apply crop" : "Use this page"} icon="checkmark" loading={saving} disabled={rotating} onPress={() => void confirm()} style={styles.confirm} />
         </View>
       </ScrollView>
     </Screen>
@@ -174,6 +208,8 @@ const styles = StyleSheet.create({
   autoRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 13 },
   autoCopy: { flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 1 },
   autoText: { color: colors.secondary, fontSize: 10, fontWeight: "600" },
+  cropActions: { flexDirection: "row", gap: 6, marginLeft: 8 },
+  rotateButton: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: colors.softLeaf, borderRadius: 10 },
   autoButton: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 11, backgroundColor: colors.softLeaf, borderRadius: 10 },
   autoButtonText: { color: colors.forest, fontSize: 11, fontWeight: "700" },
   ratioTitle: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 1.2, marginTop: 22, marginBottom: 9 },

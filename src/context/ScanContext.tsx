@@ -59,10 +59,17 @@ export function ScanProvider({ children }: React.PropsWithChildren) {
     await refreshScans();
   }, [refreshScans]);
   const updatePage = useCallback(async (page: ScanPage) => {
+    const previous = pages.find((item) => item.id === page.id);
     await updatePageRecord(page);
     setPages((current) => current.map((item) => item.id === page.id ? page : item));
     await refreshScans();
-  }, [refreshScans]);
+    if (previous) {
+      await Promise.all([
+        previous.originalUri === page.originalUri ? Promise.resolve() : removeLocalFile(previous.originalUri),
+        previous.processedUri === page.processedUri ? Promise.resolve() : removeLocalFile(previous.processedUri),
+      ]);
+    }
+  }, [pages, refreshScans]);
   const removePage = useCallback(async (pageId: string) => {
     const page = pages.find((item) => item.id === pageId);
     if (!page) return;

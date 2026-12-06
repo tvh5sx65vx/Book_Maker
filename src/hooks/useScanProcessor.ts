@@ -91,18 +91,19 @@ export function useScanProcessor() {
           distance(corners.topLeft, corners.bottomLeft),
           distance(corners.topRight, corners.bottomRight),
         )));
-        const sourcePoints = Point2fVector.create([
-          Point2f.create(corners.topLeft.x * source.cols, corners.topLeft.y * source.rows),
-          Point2f.create(corners.topRight.x * source.cols, corners.topRight.y * source.rows),
-          Point2f.create(corners.bottomRight.x * source.cols, corners.bottomRight.y * source.rows),
-          Point2f.create(corners.bottomLeft.x * source.cols, corners.bottomLeft.y * source.rows),
-        ]);
-        const destinationPoints = Point2fVector.create([
-          Point2f.create(0, 0),
-          Point2f.create(outputWidth - 1, 0),
-          Point2f.create(outputWidth - 1, outputHeight - 1),
-          Point2f.create(0, outputHeight - 1),
-        ]);
+        const sourcePoints = Point2fVector.create();
+        sourcePoints.push(Point2f.create(corners.topLeft.x * source.cols, corners.topLeft.y * source.rows));
+        sourcePoints.push(Point2f.create(corners.topRight.x * source.cols, corners.topRight.y * source.rows));
+        sourcePoints.push(Point2f.create(corners.bottomRight.x * source.cols, corners.bottomRight.y * source.rows));
+        sourcePoints.push(Point2f.create(corners.bottomLeft.x * source.cols, corners.bottomLeft.y * source.rows));
+        const destinationPoints = Point2fVector.create();
+        destinationPoints.push(Point2f.create(0, 0));
+        destinationPoints.push(Point2f.create(outputWidth - 1, 0));
+        destinationPoints.push(Point2f.create(outputWidth - 1, outputHeight - 1));
+        destinationPoints.push(Point2f.create(0, outputHeight - 1));
+        if (sourcePoints.length !== 4 || destinationPoints.length !== 4) {
+          throw new Error("Page corners could not be prepared for perspective correction.");
+        }
         const transform = OpenCV.getPerspectiveTransform(sourcePoints, destinationPoints, DecompTypes.DECOMP_LU);
         const rectified = Mat.create(outputHeight, outputWidth, DataTypes.CV_8UC3);
         OpenCV.warpPerspective(

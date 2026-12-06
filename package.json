@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "android:ci": "expo prebuild --platform android --no-install --clean && cd android && ./gradlew --no-daemon assembleRelease",
+    "android:ci": "expo prebuild --platform android --no-install --clean && cd android && ./gradlew --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a assembleRelease",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest --runInBand",

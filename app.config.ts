@@ -15,7 +15,11 @@ const config: ExpoConfig = {
     },
   },
   plugins: [
-    ["expo-camera", { cameraPermission: "Folio uses your camera to scan pages.", recordAudioAndroid: false }],
+    ["expo-camera", {
+      cameraPermission: "Folio uses your camera to scan pages.",
+      recordAudioAndroid: false,
+      barcodeScannerEnabled: false,
+    }],
     "expo-sqlite",
   ],
 };

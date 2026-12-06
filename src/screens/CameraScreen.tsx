@@ -36,7 +36,7 @@ export default function CameraScreen({ navigation, route }: Props) {
     setTaking(true);
     setMessage("");
     try {
-      const photo = await camera.current.takePictureAsync({ quality: 0.96, exif: false });
+      const photo = await camera.current.takePictureAsync({ quality: 0.96, exif: false, skipProcessing: false });
       if (!photo?.uri) throw new Error("The camera did not return a photo.");
       navigation.navigate("Crop", { scanId, imageUri: photo.uri });
     } catch (error) {

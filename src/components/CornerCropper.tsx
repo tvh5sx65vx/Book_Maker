@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Image, PanResponder, View } from "react-native";
 import Svg, { Circle, Path, Polygon } from "react-native-svg";
 import { moveCorner } from "../lib/corners";
@@ -64,20 +64,37 @@ function CornerHandle({
   width: number;
   height: number;
 }) {
-  const [start, setStart] = useState(corners[name]);
+  const gesture = useRef({
+    corners,
+    dragCorners: corners,
+    onChange,
+    start: corners[name],
+  });
+  useLayoutEffect(() => {
+    gesture.current.corners = corners;
+    gesture.current.onChange = onChange;
+  }, [corners, onChange]);
+
   const pan = useMemo(() => {
+    // Keep the responder stable while callbacks read crop geometry between renders.
+    // eslint-disable-next-line react-hooks/refs
     return PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => { setStart(corners[name]); },
-      onPanResponderMove: (_, gesture) => {
-        onChange(moveCorner(corners, name, {
-          x: start.x + gesture.dx / width,
-          y: start.y + gesture.dy / height,
+      onPanResponderGrant: () => {
+        const current = gesture.current;
+        current.dragCorners = current.corners;
+        current.start = current.corners[name];
+      },
+      onPanResponderMove: (_, gestureState) => {
+        const current = gesture.current;
+        current.onChange(moveCorner(current.dragCorners, name, {
+          x: current.start.x + gestureState.dx / width,
+          y: current.start.y + gestureState.dy / height,
         }));
       },
     });
-  }, [corners, height, name, onChange, setStart, start, width]);
+  }, [height, name, width]);
   return <View
     {...pan.panHandlers}
     accessibilityLabel={`Move ${name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)} crop corner`}
