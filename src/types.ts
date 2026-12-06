@@ -1,14 +1,43 @@
-export type ScanMode = "original" | "blackwhite" | "grayscale" | "color";
-export type PageStatus = "processing" | "ready" | "error";
+export type ProcessingMode = "original" | "blackwhite" | "grayscale" | "color";
+
+export type Point = {
+  x: number;
+  y: number;
+};
+
+export type PageCorners = {
+  topLeft: Point;
+  topRight: Point;
+  bottomRight: Point;
+  bottomLeft: Point;
+};
+
 export type ScanPage = {
   id: string;
-  original: string;
-  processed?: string;
-  mode: ScanMode;
-  status: PageStatus;
-  progress: number;
-  rotation: number;
-  crop: { top: number; right: number; bottom: number; left: number };
+  scanId: string;
+  position: number;
+  originalUri: string;
+  processedUri: string | null;
+  mode: ProcessingMode;
   intensity: number;
-  error?: string;
+  rotation: number;
+  corners: PageCorners;
+};
+
+export type ScanSummary = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  pageCount: number;
+  coverUri: string | null;
+  pdfUri: string | null;
+};
+
+export type RootStackParamList = {
+  Home: undefined;
+  Camera: { scanId: string };
+  Crop: { scanId: string; imageUri: string; pageId?: string; queueUris?: string[] };
+  Review: { scanId: string };
+  Pdf: { scanId: string };
 };
