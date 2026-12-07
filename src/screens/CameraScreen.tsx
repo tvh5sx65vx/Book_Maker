@@ -1,15 +1,17 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Camera, useCameraDevice, useCameraFormat, useCameraPermission } from "react-native-vision-camera";
+import * as FileSystem from "expo-file-system/legacy";
 import { StatusBar } from "expo-status-bar";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Polygon } from "react-native-svg";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useLivePageDetection } from "../hooks/useLivePageDetection";
+import { useScanProcessor } from "../hooks/useScanProcessor";
 import { useScanStore } from "../context/ScanContext";
 import type { PageCorners, RootStackParamList } from "../types";
+import { areCornersStable } from "../lib/liveDetection";
 import { IconButton, Screen } from "../ui/Primitives";
 import { colors } from "../ui/theme";
 
@@ -27,6 +29,7 @@ export default function CameraScreen({ navigation, route }: Props) {
     { photoResolution: "max" },
   ]);
   const { hasPermission, requestPermission } = useCameraPermission();
+  const { detect } = useScanProcessor();
   const { pages } = useScanStore();
   const [taking, setTaking] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -36,6 +39,9 @@ export default function CameraScreen({ navigation, route }: Props) {
   const [detectedCorners, setDetectedCorners] = useState<PageCorners | null>(null);
   const [message, setMessage] = useState("");
   const autoCaptureLock = useRef(false);
+  const detectionInProgress = useRef(false);
+  const previousCorners = useRef<PageCorners | null>(null);
+  const steadyFrames = useRef(0);
   const scanPages = pages.filter((page) => page.scanId === scanId);
 
   useFocusEffect(useCallback(() => {
@@ -65,17 +71,49 @@ export default function CameraScreen({ navigation, route }: Props) {
     }
   }, [navigation, scanId, taking, torch]);
 
-  const onDetection = useCallback((corners: PageCorners | null, stable: boolean, unsupported = false) => {
-    if (unsupported) {
-      setAutoScan(false);
-      setMessage("Auto Scan is unavailable at this camera resolution. You can still capture pages manually.");
-      return;
-    }
-    setDetectedCorners(corners);
-    if (stable && autoScan && !autoCaptureLock.current) void capture(true);
-  }, [autoScan, capture]);
-  const detectionEnabled = autoScan && isFocused && hasPermission;
-  const frameProcessor = useLivePageDetection(detectionEnabled, onDetection);
+  useEffect(() => {
+    if (!autoScan || !isFocused || !hasPermission || !device) return;
+    let active = true;
+    const inspectPreview = async () => {
+      if (!camera.current || detectionInProgress.current || taking || autoCaptureLock.current) return;
+      detectionInProgress.current = true;
+      let snapshotUri: string | undefined;
+      try {
+        const snapshot = await camera.current.takeSnapshot({ quality: 45 });
+        snapshotUri = snapshot.path.startsWith("file://") ? snapshot.path : `file://${snapshot.path}`;
+        const corners = await detect(snapshotUri);
+        if (!active) return;
+        const stable = areCornersStable(previousCorners.current, corners)
+          ? steadyFrames.current + 1
+          : 1;
+        previousCorners.current = corners;
+        steadyFrames.current = stable;
+        setDetectedCorners(corners);
+        if (stable >= 4) void capture(true);
+      } catch (error) {
+        previousCorners.current = null;
+        steadyFrames.current = 0;
+        if (active && !(error instanceof Error && error.message.includes("No page outline found"))) {
+          setMessage(error instanceof Error ? error.message : "Automatic page detection failed.");
+          setAutoScan(false);
+        }
+      } finally {
+        try {
+          if (snapshotUri) await FileSystem.deleteAsync(snapshotUri, { idempotent: true });
+        } finally {
+          detectionInProgress.current = false;
+        }
+      }
+    };
+    const timer = setInterval(() => void inspectPreview(), 800);
+    void inspectPreview();
+    return () => {
+      active = false;
+      clearInterval(timer);
+      previousCorners.current = null;
+      steadyFrames.current = 0;
+    };
+  }, [autoScan, capture, detect, device, hasPermission, isFocused, taking]);
 
   const pickImages = async () => {
     setSelecting(true);
@@ -130,14 +168,12 @@ export default function CameraScreen({ navigation, route }: Props) {
         style={StyleSheet.absoluteFill}
         device={device}
         format={format}
-        fps={detectionEnabled ? 15 : 30}
+        fps={autoScan ? 15 : 30}
         isActive={isFocused}
         photo
-        pixelFormat="rgb"
         outputOrientation="preview"
         androidPreviewViewType="texture-view"
         torch={torch ? "on" : "off"}
-        frameProcessor={detectionEnabled ? frameProcessor : undefined}
       />;
 
   return (

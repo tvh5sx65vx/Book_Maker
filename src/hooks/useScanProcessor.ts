@@ -185,7 +185,7 @@ export function useScanProcessor() {
       OpenCV.cvtColor(source, gray, ColorConversionCodes.COLOR_BGR2GRAY);
       OpenCV.Canny(gray, edges, 45, 130);
       const contours = MatVector.create();
-      OpenCV.findContours(edges, contours, RetrievalModes.RETR_LIST, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
+      OpenCV.findContours(edges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
       let best: PageCorners | undefined;
       let bestArea = source.cols * source.rows * 0.12;
       for (let index = 0; index < contours.length; index++) {
