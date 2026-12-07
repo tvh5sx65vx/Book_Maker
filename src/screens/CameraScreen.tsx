@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { Camera, useCameraDevice, useCameraPermission } from "react-native-vision-camera";
+import { Camera, useCameraDevice, useCameraFormat, useCameraPermission } from "react-native-vision-camera";
 import { StatusBar } from "expo-status-bar";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,6 +21,11 @@ export default function CameraScreen({ navigation, route }: Props) {
   const isFocused = useIsFocused();
   const [facing, setFacing] = useState<"back" | "front">("back");
   const device = useCameraDevice(facing);
+  const format = useCameraFormat(device, [
+    { videoResolution: { width: 1280, height: 720 } },
+    { fps: 30 },
+    { photoResolution: "max" },
+  ]);
   const { hasPermission, requestPermission } = useCameraPermission();
   const { pages } = useScanStore();
   const [taking, setTaking] = useState(false);
@@ -60,7 +65,12 @@ export default function CameraScreen({ navigation, route }: Props) {
     }
   }, [navigation, scanId, taking, torch]);
 
-  const onDetection = useCallback((corners: PageCorners | null, stable: boolean) => {
+  const onDetection = useCallback((corners: PageCorners | null, stable: boolean, unsupported = false) => {
+    if (unsupported) {
+      setAutoScan(false);
+      setMessage("Auto Scan is unavailable at this camera resolution. You can still capture pages manually.");
+      return;
+    }
     setDetectedCorners(corners);
     if (stable && autoScan && !autoCaptureLock.current) void capture(true);
   }, [autoScan, capture]);
@@ -119,6 +129,8 @@ export default function CameraScreen({ navigation, route }: Props) {
         ref={camera}
         style={StyleSheet.absoluteFill}
         device={device}
+        format={format}
+        fps={detectionEnabled ? 15 : 30}
         isActive={isFocused}
         photo
         pixelFormat="rgb"

@@ -22,9 +22,11 @@ type DetectionState = {
   alreadyReported: boolean;
 };
 
+const MAX_DETECTION_PIXELS = 1280 * 720;
+
 export function useLivePageDetection(
   enabled: boolean,
-  onDetection: (corners: PageCorners | null, stable: boolean) => void,
+  onDetection: (corners: PageCorners | null, stable: boolean, unsupported?: boolean) => void,
 ) {
   const state = useSharedValue<DetectionState>({
     corners: null,
@@ -39,6 +41,10 @@ export function useLivePageDetection(
       "worklet";
       if (!enabled) {
         state.value = { corners: null, steadyFrames: 0, alreadyReported: false };
+        return;
+      }
+      if (frame.width * frame.height > MAX_DETECTION_PIXELS) {
+        report(null, false, true);
         return;
       }
       try {
@@ -57,7 +63,7 @@ export function useLivePageDetection(
           OpenCV.cvtColor(source, gray, ColorConversionCodes.COLOR_RGB2GRAY);
           OpenCV.GaussianBlur(gray, gray, Size.create(5, 5), 0, 0, BorderTypes.BORDER_DEFAULT);
           OpenCV.Canny(gray, edges, 45, 130);
-          OpenCV.findContours(edges, contours, RetrievalModes.RETR_LIST, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
+          OpenCV.findContours(edges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
 
           for (let index = 0; index < contours.length; index++) {
             const contour = contours.get(index);
