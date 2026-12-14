@@ -183,7 +183,6 @@ export default function CameraScreen({ navigation, route }: Props) {
         style={StyleSheet.absoluteFill}
         device={device}
         format={format}
-        fps={autoScan ? 15 : 30}
         isActive={isFocused}
         photo
         outputOrientation="preview"

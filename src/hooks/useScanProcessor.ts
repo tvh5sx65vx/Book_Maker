@@ -10,11 +10,11 @@ import {
   DecompTypes,
   InterpolationFlags,
   Mat,
-  MatVector,
   OpenCV,
   Point2f,
   Point2fVector,
   PointVector,
+  PointVectorOfVectors,
   RetrievalModes,
   RotateFlags,
   Scalar,
@@ -184,7 +184,7 @@ export function useScanProcessor() {
       const edges = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       OpenCV.cvtColor(source, gray, ColorConversionCodes.COLOR_BGR2GRAY);
       OpenCV.Canny(gray, edges, 45, 130);
-      const contours = MatVector.create();
+      const contours = PointVectorOfVectors.create();
       OpenCV.findContours(edges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
       let best: PageCorners | undefined;
       let bestArea = source.cols * source.rows * 0.12;
