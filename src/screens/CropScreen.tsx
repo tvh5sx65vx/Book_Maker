@@ -16,7 +16,7 @@ import { colors, common } from "../ui/theme";
 type Props = NativeStackScreenProps<RootStackParamList, "Crop">;
 
 export default function CropScreen({ navigation, route }: Props) {
-  const { scanId, imageUri, pageId, queueUris = [], autoCrop = false } = route.params;
+  const { scanId, imageUri, pageId, queueUris = [], initialCorners } = route.params;
   const { pages, addPage, updatePage } = useScanStore();
   const { detect: detectPage, process } = useScanProcessor();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -24,14 +24,13 @@ export default function CropScreen({ navigation, route }: Props) {
   const [workingUri, setWorkingUri] = useState(imageUri);
   const [sourceRotated, setSourceRotated] = useState(false);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
-  const [corners, setCorners] = useState<PageCorners>(existing?.corners ?? DEFAULT_CORNERS);
+  const [corners, setCorners] = useState<PageCorners>(initialCorners ?? existing?.corners ?? DEFAULT_CORNERS);
   const [ratio, setRatio] = useState("Free");
   const [detecting, setDetecting] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const saveInProgress = useRef(false);
-  const autoCropStarted = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -135,19 +134,6 @@ export default function CropScreen({ navigation, route }: Props) {
       setDetecting(false);
     }
   }, [addPage, existing, navigation, process, queueUris, rotating, scanId, sourceRotated, updatePage, workingUri, pages]);
-
-  useEffect(() => {
-    if (!autoCrop || !dimensions || autoCropStarted.current) return;
-    autoCropStarted.current = true;
-    setDetecting(true);
-    void detectPage(workingUri).then((detected) => {
-      setCorners(detected);
-      return savePage(detected);
-    }).catch((error: unknown) => {
-      setMessage(error instanceof Error ? `Automatic crop needs a quick review: ${error.message}` : "Automatic crop needs a quick review.");
-      setDetecting(false);
-    });
-  }, [autoCrop, detectPage, dimensions, savePage, workingUri]);
 
   const confirm = () => {
     if (!saving && !rotating) void savePage(corners);

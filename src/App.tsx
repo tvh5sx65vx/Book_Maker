@@ -10,6 +10,7 @@ import CameraScreen from "./screens/CameraScreen";
 import CropScreen from "./screens/CropScreen";
 import HomeScreen from "./screens/HomeScreen";
 import PdfScreen from "./screens/PdfScreen";
+import PagePreviewScreen from "./screens/PagePreviewScreen";
 import ReviewScreen from "./screens/ReviewScreen";
 import ScanSetupScreen from "./screens/ScanSetupScreen";
 import type { RootStackParamList } from "./types";
@@ -53,6 +54,7 @@ export default function App() {
               <Stack.Screen name="Home" component={HomeScreen} />
               <Stack.Screen name="ScanSetup" component={ScanSetupScreen} />
               <Stack.Screen name="Camera" component={CameraScreen} />
+              <Stack.Screen name="PagePreview" component={PagePreviewScreen} />
               <Stack.Screen name="Crop" component={CropScreen} />
               <Stack.Screen name="Review" component={ReviewScreen} />
               <Stack.Screen name="Pdf" component={PdfScreen} />

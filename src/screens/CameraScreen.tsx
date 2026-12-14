@@ -49,7 +49,7 @@ export default function CameraScreen({ navigation, route }: Props) {
     setAutoCapturing(false);
   }, []));
 
-  const capture = useCallback(async (autoCrop = false) => {
+  const capture = useCallback(async (autoCorners?: PageCorners) => {
     if (!camera.current || taking || autoCaptureLock.current) return;
     autoCaptureLock.current = true;
     setTaking(true);
@@ -60,8 +60,9 @@ export default function CameraScreen({ navigation, route }: Props) {
       const photo = await camera.current.takePhoto({ flash: torch ? "on" : "off", enableShutterSound: true });
       if (!photo.path) throw new Error("The camera did not save the photo.");
       const imageUri = photo.path.startsWith("file://") ? photo.path : `file://${photo.path}`;
-      setAutoCapturing(autoCrop);
-      navigation.navigate("Crop", { scanId, imageUri, autoCrop });
+      setAutoCapturing(Boolean(autoCorners));
+      if (autoCorners) navigation.navigate("PagePreview", { scanId, imageUri });
+      else navigation.navigate("Crop", { scanId, imageUri });
     } catch (error) {
       autoCaptureLock.current = false;
       setAutoCapturing(false);
@@ -79,7 +80,11 @@ export default function CameraScreen({ navigation, route }: Props) {
       detectionInProgress.current = true;
       let snapshotUri: string | undefined;
       try {
-        const snapshot = await camera.current.takeSnapshot({ quality: 45 });
+        const activeCamera = camera.current;
+        if (typeof activeCamera.takeSnapshot !== "function") {
+          throw new Error("Automatic page detection is unavailable in this camera build.");
+        }
+        const snapshot = await activeCamera.takeSnapshot({ quality: 45 });
         snapshotUri = snapshot.path.startsWith("file://") ? snapshot.path : `file://${snapshot.path}`;
         const corners = await detect(snapshotUri);
         if (!active) return;
@@ -89,7 +94,7 @@ export default function CameraScreen({ navigation, route }: Props) {
         previousCorners.current = corners;
         steadyFrames.current = stable;
         setDetectedCorners(corners);
-        if (stable >= 4) void capture(true);
+        if (stable >= 4) void capture(corners);
       } catch (error) {
         previousCorners.current = null;
         steadyFrames.current = 0;
@@ -99,7 +104,17 @@ export default function CameraScreen({ navigation, route }: Props) {
         }
       } finally {
         try {
-          if (snapshotUri) await FileSystem.deleteAsync(snapshotUri, { idempotent: true });
+          if (snapshotUri) {
+            if (typeof FileSystem.deleteAsync !== "function") {
+              throw new Error("Temporary camera images could not be cleaned up on this device.");
+            }
+            await FileSystem.deleteAsync(snapshotUri, { idempotent: true });
+          }
+        } catch (error) {
+          if (active) {
+            setMessage(error instanceof Error ? error.message : "The camera preview could not be cleaned up.");
+            setAutoScan(false);
+          }
         } finally {
           detectionInProgress.current = false;
         }

@@ -40,7 +40,8 @@ export type RootStackParamList = {
   Home: undefined;
   ScanSetup: { scanId: string };
   Camera: { scanId: string };
-  Crop: { scanId: string; imageUri: string; pageId?: string; queueUris?: string[]; autoCrop?: boolean };
+  PagePreview: { scanId: string; imageUri: string };
+  Crop: { scanId: string; imageUri: string; pageId?: string; queueUris?: string[]; initialCorners?: PageCorners };
   Review: { scanId: string };
   Pdf: { scanId: string };
 };

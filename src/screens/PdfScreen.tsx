@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   Alert,
   Image,
+  Platform,
   ScrollView,
   Share,
   StyleSheet,
@@ -16,6 +17,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useScanStore } from "../context/ScanContext";
 import { makeScanDirectory, readImageBase64 } from "../services/localFiles";
+import { savePdfToPublicFolder } from "../services/publicPdf";
 import type { RootStackParamList } from "../types";
 import { ActionButton, IconButton, Screen } from "../ui/Primitives";
 import { colors, common } from "../ui/theme";
@@ -26,6 +28,8 @@ export default function PdfScreen({ navigation, route }: Props) {
   const { scanId } = route.params;
   const { scans, pages, loadScan, savePdf } = useScanStore();
   const [creating, setCreating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportedUri, setExportedUri] = useState<string | null>(null);
   const scan = scans.find((item) => item.id === scanId);
   const scanPages = useMemo(() => pages.filter((page) => page.scanId === scanId), [pages, scanId]);
 
@@ -59,10 +63,30 @@ export default function PdfScreen({ navigation, route }: Props) {
       await FileSystem.deleteAsync(uri, { idempotent: true });
       await FileSystem.copyAsync({ from: result.uri, to: uri });
       await savePdf(scanId, uri);
+      if (Platform.OS === "android") await exportPdf(uri, safeName);
     } catch (error) {
       Alert.alert("PDF could not be created", error instanceof Error ? error.message : "Check that the scan pages are available and try again.");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const exportPdf = async (uri = scans.find((item) => item.id === scanId)?.pdfUri, name = scan?.title ?? "folio-scan") => {
+    if (!uri || exporting) return;
+    setExporting(true);
+    try {
+      const safeName = name.replace(/[^a-z0-9-_]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "folio-scan";
+      const savedUri = await savePdfToPublicFolder(uri, `${safeName}.pdf`);
+      if (!savedUri) {
+        Alert.alert("PDF saved in Folio", "Folder access was not granted, so the PDF remains available in the app. You can try saving it to the device folder again.");
+        return;
+      }
+      setExportedUri(savedUri);
+      Alert.alert("PDF saved", `Saved to /storage/emulated/0/Folio Scanner/${safeName}.pdf`);
+    } catch (error) {
+      Alert.alert("Couldn't save to Folio Scanner", error instanceof Error ? error.message : "Choose the Android internal storage or Folio Scanner folder.");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -110,9 +134,22 @@ export default function PdfScreen({ navigation, route }: Props) {
           </View>)}
         </View>
 
-        <View style={styles.privacy}><Ionicons name="lock-closed-outline" size={15} color={colors.forestLight} /><Text style={styles.privacyText}>PDF saved in this app. Your pages stay private.</Text></View>
+        <View style={styles.privacy}>
+          <Ionicons name={exportedUri ? "checkmark-circle-outline" : "lock-closed-outline"} size={15} color={colors.forestLight} />
+          <Text style={styles.privacyText}>{exportedUri ? "PDF also saved in /Folio Scanner on your device." : "PDF saved in this app. Your pages stay private."}</Text>
+        </View>
         {pdfReady
-          ? <ActionButton title="Share PDF" icon="share-outline" onPress={() => void sharePdf()} style={styles.primary} />
+          ? <>
+            <ActionButton title="Share PDF" icon="share-outline" onPress={() => void sharePdf()} style={styles.primary} />
+            {Platform.OS === "android" && <ActionButton
+              title={exportedUri ? "Save another copy to device folder" : "Save to Folio Scanner folder"}
+              icon="folder-open-outline"
+              secondary
+              loading={exporting}
+              onPress={() => void exportPdf()}
+              style={styles.secondary}
+            />}
+          </>
           : <ActionButton title="Create PDF" icon="document-text-outline" loading={creating} disabled={scanPages.length === 0} onPress={() => void createPdf()} style={styles.primary} />}
         <ActionButton title="Back to edit pages" icon="create-outline" secondary onPress={() => navigation.navigate("Review", { scanId })} style={styles.secondary} />
         <Text style={styles.tip}>Each page is placed on an A4 sheet and scaled without stretching.</Text>
