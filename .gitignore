@@ -4,8 +4,8 @@ dist/
 coverage/
 test-results/
 *.tsbuildinfo
-android/
-ios/
+/android/
+/ios/
 *.keystore
 *.jks
 local.properties
