@@ -12,6 +12,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.ceil
 import kotlin.math.min
@@ -40,7 +41,14 @@ class FolioPdfModule : Module() {
         val document = PdfDocument()
         try {
           imageUris.forEachIndexed { index, imageUri ->
-            val bitmap = decodePage(imageUri)
+            val bitmap = try {
+              decodePage(imageUri)
+            } catch (error: Exception) {
+              throw IllegalStateException(
+                "Could not read page ${index + 1} of ${imageUris.size}: ${error.message ?: "invalid image URI"}.",
+                error
+              )
+            }
             try {
               val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create()
               val page = document.startPage(pageInfo)
@@ -72,21 +80,28 @@ class FolioPdfModule : Module() {
   private fun decodePage(imageUri: String): Bitmap {
     val uri = Uri.parse(imageUri)
     val resolver = appContext.reactContext?.contentResolver
-      ?: throw IllegalStateException("The app storage is unavailable.")
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { stream -> BitmapFactory.decodeStream(stream, null, bounds) }
-      ?: throw IllegalStateException("Could not open page image.")
+    openImageStream(imageUri, uri)?.use { stream -> BitmapFactory.decodeStream(stream, null, bounds) }
+      ?: throw IllegalStateException("Could not open page image URI.")
 
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      throw IllegalStateException("Page image has invalid dimensions.")
+      throw IllegalStateException("Page image URI is invalid or the image format is unsupported.")
     }
 
     val sampleSize = ceil(maxOf(bounds.outWidth, bounds.outHeight).toDouble() / MAX_IMAGE_EDGE)
       .toInt()
       .coerceAtLeast(1)
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    return resolver.openInputStream(uri)?.use { stream -> BitmapFactory.decodeStream(stream, null, options) }
-      ?: throw IllegalStateException("Could not decode page image.")
+    return openImageStream(imageUri, uri)?.use { stream -> BitmapFactory.decodeStream(stream, null, options) }
+      ?: throw IllegalStateException("Could not decode page image URI.")
+  }
+
+  private fun openImageStream(imageUri: String, uri: Uri) = when (uri.scheme) {
+    "file" -> FileInputStream(File(uri.path ?: throw IllegalArgumentException("File URI has no path.")))
+    "content" -> appContext.reactContext?.contentResolver?.openInputStream(uri)
+      ?: throw IllegalStateException("Content storage is unavailable.")
+    null -> FileInputStream(File(imageUri))
+    else -> throw IllegalArgumentException("Unsupported page image URI scheme '${uri.scheme}'.")
   }
 }

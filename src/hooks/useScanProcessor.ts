@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback } from "react";
 import * as FileSystem from "expo-file-system/legacy";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import {
@@ -23,7 +23,7 @@ import {
   Size,
   ThresholdTypes,
 } from "react-native-fast-opencv";
-import { useRunOnJS, useWorklet } from "react-native-worklets-core";
+import { useWorklet } from "react-native-worklets-core";
 import * as Crypto from "expo-crypto";
 import type { PageCorners, ProcessingMode } from "../types";
 import { makeScanDirectory } from "../services/localFiles";
@@ -32,11 +32,6 @@ type WorkletResult = {
   base64?: string;
   corners?: PageCorners;
   error?: string;
-};
-
-type PendingJob = {
-  resolve: (value: WorkletResult) => void;
-  reject: (error: Error) => void;
 };
 
 async function loadSmallImage(uri: string): Promise<{ base64: string; width: number; height: number }> {
@@ -60,20 +55,9 @@ async function loadSmallImage(uri: string): Promise<{ base64: string; width: num
 }
 
 export function useScanProcessor() {
-  const jobs = useRef(new Map<string, PendingJob>());
-
-  const complete = useRunOnJS((jobId: string, result: WorkletResult) => {
-    const pending = jobs.current.get(jobId);
-    if (!pending) return;
-    jobs.current.delete(jobId);
-    if (result.error) pending.reject(new Error(result.error));
-    else pending.resolve(result);
-  }, []);
-
   const processImage = useWorklet(
     "default",
     (
-      jobId: string,
       sourceBase64: string,
       corners: PageCorners,
       mode: ProcessingMode,
@@ -171,29 +155,37 @@ export function useScanProcessor() {
         sourcePoints.release();
         destinationPoints.release();
         if (output !== rectified) output.release();
-        complete(jobId, { base64 });
+        return { base64 };
       } catch (error) {
-        complete(jobId, { error: error instanceof Error ? error.message : "Could not enhance this page." });
+        return { error: error instanceof Error ? error.message : "Could not enhance this page." };
       }
     },
   );
 
-  const findCorners = useWorklet("default", (jobId: string, sourceBase64: string) => {
+  const findCorners = useWorklet("default", (sourceBase64: string) => {
     "worklet";
+    let stage = "decoding image";
     try {
       const source = Mat.createFromBase64(sourceBase64);
+      stage = "preparing image buffers";
       const gray = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       const blurred = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       const edges = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       const closedEdges = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       const blurKernel = Size.create(5, 5);
       const closeKernelSize = Size.create(5, 5);
+      stage = "preparing page-edge filter";
       const closeKernel = OpenCV.getStructuringElement(MorphShapes.MORPH_RECT, closeKernelSize);
+      stage = "converting image to grayscale";
       OpenCV.cvtColor(source, gray, ColorConversionCodes.COLOR_BGR2GRAY);
+      stage = "smoothing image";
       OpenCV.GaussianBlur(gray, blurred, blurKernel, 0);
+      stage = "detecting page edges";
       OpenCV.Canny(blurred, edges, 30, 90);
+      stage = "connecting page edges";
       OpenCV.morphologyEx(edges, closedEdges, MorphTypes.MORPH_CLOSE, closeKernel);
       const contours = PointVectorOfVectors.create();
+      stage = "finding page outlines";
       OpenCV.findContours(closedEdges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
       let best: PageCorners | undefined;
       let bestArea = source.cols * source.rows * 0.12;
@@ -201,6 +193,7 @@ export function useScanProcessor() {
         const contour = contours.get(index);
         const perimeter = OpenCV.arcLength(contour, true).value;
         const approximation = PointVector.create();
+        stage = "checking page corners";
         for (const precision of [0.02, 0.035, 0.05]) {
           OpenCV.approxPolyDP(contour, approximation, perimeter * precision, true);
           if (approximation.length === 4) break;
@@ -227,27 +220,23 @@ export function useScanProcessor() {
       closeKernelSize.release();
       closeKernel.release();
       contours.release();
-      if (!best) throw new Error("No page outline found. Adjust the corners manually.");
-      complete(jobId, { corners: best });
+      if (!best) return { error: "No page outline found. Adjust the page and try again." };
+      return { corners: best };
     } catch (error) {
-      complete(jobId, { error: error instanceof Error ? error.message : "Automatic page detection failed." });
+      return {
+        error: `Page detection failed while ${stage}: ${error instanceof Error ? error.message : "unknown processing error."}`,
+      };
     }
   });
 
-  const runJob = useCallback(async (runner: (jobId: string, base64: string) => Promise<unknown>, uri: string) => {
+  const runJob = useCallback(async (runner: (base64: string) => Promise<WorkletResult>, uri: string) => {
     const image = await loadSmallImage(uri);
-    const jobId = Crypto.randomUUID();
-    return new Promise<WorkletResult>((resolve, reject) => {
-      jobs.current.set(jobId, { resolve, reject });
-      void runner(jobId, image.base64).catch((error: unknown) => {
-        jobs.current.delete(jobId);
-        reject(error instanceof Error ? error : new Error("Image processing failed."));
-      });
-    });
+    return runner(image.base64);
   }, []);
 
   const detect = useCallback(async (uri: string): Promise<PageCorners> => {
     const result = await runJob(findCorners, uri);
+    if (result.error) throw new Error(result.error);
     if (!result.corners) throw new Error("No page outline found. Adjust the corners manually.");
     return result.corners;
   }, [findCorners, runJob]);
@@ -261,15 +250,8 @@ export function useScanProcessor() {
     rotation: number,
   ) => {
     const image = await loadSmallImage(uri);
-    const jobId = Crypto.randomUUID();
-    const result = new Promise<WorkletResult>((resolve, reject) => jobs.current.set(jobId, { resolve, reject }));
-    try {
-      await processImage(jobId, image.base64, corners, mode, intensity, rotation);
-    } catch (error) {
-      jobs.current.delete(jobId);
-      throw error instanceof Error ? error : new Error("Image processing failed.");
-    }
-    const processed = await result;
+    const processed = await processImage(image.base64, corners, mode, intensity, rotation);
+    if (processed.error) throw new Error(processed.error);
     if (!processed.base64) throw new Error("Image processing returned no image.");
     const directory = await makeScanDirectory(scanId);
     const uriOut = `${directory}enhanced-${Crypto.randomUUID()}.jpg`;

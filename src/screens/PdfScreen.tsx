@@ -48,10 +48,21 @@ export default function PdfScreen({ navigation, route }: Props) {
       await FileSystem.deleteAsync(uri, { idempotent: true });
 
       if (Platform.OS === "android") {
-        await createNativePdf(
-          scanPages.map((page) => page.processedUri ?? page.originalUri),
-          uri,
-        );
+        const imageUris: string[] = [];
+        for (const [index, page] of scanPages.entries()) {
+          const candidates = [...new Set([page.processedUri, page.originalUri].filter((value): value is string => Boolean(value)))];
+          let validUri: string | undefined;
+          for (const candidate of candidates) {
+            const info = await FileSystem.getInfoAsync(candidate);
+            if (info.exists && !info.isDirectory) {
+              validUri = candidate;
+              break;
+            }
+          }
+          if (!validUri) throw new Error(`Page ${index + 1} image is missing. Re-crop or retake that page before creating the PDF.`);
+          imageUris.push(validUri);
+        }
+        await createNativePdf(imageUris, uri);
       } else {
         let html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
         @page { size: A4; margin: 0; }
