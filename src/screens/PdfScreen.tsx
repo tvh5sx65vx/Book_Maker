@@ -13,10 +13,13 @@ import { Ionicons } from "@expo/vector-icons";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useScanStore } from "../context/ScanContext";
-import { makeScanDirectory, readImageBase64 } from "../services/localFiles";
+import { makeScanDirectory } from "../services/localFiles";
+import { fitImageWithin } from "../lib/pdfImageSize";
+import { createNativePdf } from "../services/nativePdf";
 import { savePdfToPublicFolder } from "../services/publicPdf";
 import type { RootStackParamList } from "../types";
 import { ActionButton, IconButton, Screen } from "../ui/Primitives";
@@ -39,29 +42,49 @@ export default function PdfScreen({ navigation, route }: Props) {
     if (!scanPages.length || creating) return;
     setCreating(true);
     try {
-      const sheets = await Promise.all(scanPages.map(async (page, index) => {
-        const base64 = await readImageBase64(page.processedUri ?? page.originalUri);
-        return `<section class="sheet"><img alt="Page ${index + 1}" src="data:image/jpeg;base64,${base64}" /></section>`;
-      }));
-      const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+      const directory = await makeScanDirectory(scanId);
+      const safeName = (scan?.title ?? "folio-scan").replace(/[^a-z0-9-_]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "folio-scan";
+      const uri = `${directory}${safeName}.pdf`;
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+
+      if (Platform.OS === "android") {
+        await createNativePdf(
+          scanPages.map((page) => page.processedUri ?? page.originalUri),
+          uri,
+        );
+      } else {
+        let html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
         @page { size: A4; margin: 0; }
         * { box-sizing: border-box; }
         html, body { margin: 0; padding: 0; background: #fff; }
         .sheet { width: 210mm; height: 297mm; display: flex; align-items: center; justify-content: center; overflow: hidden; page-break-after: always; break-after: page; }
         .sheet:last-child { page-break-after: auto; break-after: auto; }
         img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-      </style></head><body>${sheets.join("")}</body></html>`;
-      const result = await Print.printToFileAsync({
-        html,
-        width: 595,
-        height: 842,
-        margins: { top: 0, right: 0, bottom: 0, left: 0 },
-      });
-      const directory = await makeScanDirectory(scanId);
-      const safeName = (scan?.title ?? "folio-scan").replace(/[^a-z0-9-_]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "folio-scan";
-      const uri = `${directory}${safeName}.pdf`;
-      await FileSystem.deleteAsync(uri, { idempotent: true });
-      await FileSystem.copyAsync({ from: result.uri, to: uri });
+      </style></head><body>`;
+        for (let index = 0; index < scanPages.length; index += 1) {
+          const pageUri = scanPages[index].processedUri ?? scanPages[index].originalUri;
+          const { width, height } = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+            Image.getSize(pageUri, (imageWidth, imageHeight) => resolve({ width: imageWidth, height: imageHeight }), reject);
+          });
+          const target = fitImageWithin({ width, height });
+          const actions = target.width === width && target.height === height ? [] : [{ resize: target }];
+          const image = await manipulateAsync(pageUri, actions, {
+            base64: true,
+            compress: 0.72,
+            format: SaveFormat.JPEG,
+          });
+          if (!image.base64) throw new Error(`Could not prepare page ${index + 1} for the PDF.`);
+          html += `<section class="sheet"><img alt="Page ${index + 1}" src="data:image/jpeg;base64,${image.base64}" /></section>`;
+        }
+        html += "</body></html>";
+        const result = await Print.printToFileAsync({
+          html,
+          width: 595,
+          height: 842,
+          margins: { top: 0, right: 0, bottom: 0, left: 0 },
+        });
+        await FileSystem.copyAsync({ from: result.uri, to: uri });
+      }
       await savePdf(scanId, uri);
       if (Platform.OS === "android") await exportPdf(uri, safeName);
     } catch (error) {

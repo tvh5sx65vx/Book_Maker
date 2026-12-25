@@ -10,6 +10,8 @@ import {
   DecompTypes,
   InterpolationFlags,
   Mat,
+  MorphShapes,
+  MorphTypes,
   OpenCV,
   Point2f,
   Point2fVector,
@@ -181,18 +183,28 @@ export function useScanProcessor() {
     try {
       const source = Mat.createFromBase64(sourceBase64);
       const gray = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
+      const blurred = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
       const edges = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
+      const closedEdges = Mat.create(source.rows, source.cols, DataTypes.CV_8UC1);
+      const blurKernel = Size.create(5, 5);
+      const closeKernelSize = Size.create(5, 5);
+      const closeKernel = OpenCV.getStructuringElement(MorphShapes.MORPH_RECT, closeKernelSize);
       OpenCV.cvtColor(source, gray, ColorConversionCodes.COLOR_BGR2GRAY);
-      OpenCV.Canny(gray, edges, 45, 130);
+      OpenCV.GaussianBlur(gray, blurred, blurKernel, 0);
+      OpenCV.Canny(blurred, edges, 30, 90);
+      OpenCV.morphologyEx(edges, closedEdges, MorphTypes.MORPH_CLOSE, closeKernel);
       const contours = PointVectorOfVectors.create();
-      OpenCV.findContours(edges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
+      OpenCV.findContours(closedEdges, contours, RetrievalModes.RETR_EXTERNAL, ContourApproximationModes.CHAIN_APPROX_SIMPLE);
       let best: PageCorners | undefined;
       let bestArea = source.cols * source.rows * 0.12;
       for (let index = 0; index < contours.length; index++) {
         const contour = contours.get(index);
         const perimeter = OpenCV.arcLength(contour, true).value;
         const approximation = PointVector.create();
-        OpenCV.approxPolyDP(contour, approximation, perimeter * 0.025, true);
+        for (const precision of [0.02, 0.035, 0.05]) {
+          OpenCV.approxPolyDP(contour, approximation, perimeter * precision, true);
+          if (approximation.length === 4) break;
+        }
         if (approximation.length === 4) {
           const area = Math.abs(OpenCV.contourArea(approximation).value);
           if (area > bestArea) {
@@ -208,7 +220,12 @@ export function useScanProcessor() {
       }
       source.release();
       gray.release();
+      blurred.release();
       edges.release();
+      closedEdges.release();
+      blurKernel.release();
+      closeKernelSize.release();
+      closeKernel.release();
       contours.release();
       if (!best) throw new Error("No page outline found. Adjust the corners manually.");
       complete(jobId, { corners: best });

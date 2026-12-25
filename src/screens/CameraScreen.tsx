@@ -36,6 +36,7 @@ export default function CameraScreen({ navigation, route }: Props) {
   const [torch, setTorch] = useState(false);
   const [autoScan, setAutoScan] = useState(false);
   const [autoCapturing, setAutoCapturing] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [detectedCorners, setDetectedCorners] = useState<PageCorners | null>(null);
   const [message, setMessage] = useState("");
   const autoCaptureLock = useRef(false);
@@ -73,7 +74,7 @@ export default function CameraScreen({ navigation, route }: Props) {
   }, [navigation, scanId, taking, torch]);
 
   useEffect(() => {
-    if (!autoScan || !isFocused || !hasPermission || !device) return;
+    if (!autoScan || !isFocused || !hasPermission || !device || !cameraReady) return;
     let active = true;
     const inspectPreview = async () => {
       if (!camera.current || detectionInProgress.current || taking || autoCaptureLock.current) return;
@@ -88,6 +89,7 @@ export default function CameraScreen({ navigation, route }: Props) {
         snapshotUri = snapshot.path.startsWith("file://") ? snapshot.path : `file://${snapshot.path}`;
         const corners = await detect(snapshotUri);
         if (!active) return;
+        setMessage("");
         const stable = areCornersStable(previousCorners.current, corners)
           ? steadyFrames.current + 1
           : 1;
@@ -100,7 +102,6 @@ export default function CameraScreen({ navigation, route }: Props) {
         steadyFrames.current = 0;
         if (active && !(error instanceof Error && error.message.includes("No page outline found"))) {
           setMessage(error instanceof Error ? error.message : "Automatic page detection failed.");
-          setAutoScan(false);
         }
       } finally {
         try {
@@ -128,7 +129,7 @@ export default function CameraScreen({ navigation, route }: Props) {
       previousCorners.current = null;
       steadyFrames.current = 0;
     };
-  }, [autoScan, capture, detect, device, hasPermission, isFocused, taking]);
+  }, [autoScan, cameraReady, capture, detect, device, hasPermission, isFocused, taking]);
 
   const pickImages = async () => {
     setSelecting(true);
@@ -188,6 +189,12 @@ export default function CameraScreen({ navigation, route }: Props) {
         outputOrientation="preview"
         androidPreviewViewType="texture-view"
         torch={torch ? "on" : "off"}
+        onInitialized={() => setCameraReady(true)}
+        onStopped={() => setCameraReady(false)}
+        onError={(error) => {
+          setCameraReady(false);
+          setMessage(error.message);
+        }}
       />;
 
   return (
